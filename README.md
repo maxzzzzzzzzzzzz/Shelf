@@ -201,6 +201,10 @@ tools/                     # icon generation script
 - `docs/READER-ENGINES.md` / `docs/READER-PORT.md` - vendored reader engines and
   the mobile/desktop port checklist.
 
+## Team
+
+- **Skyline Rapido** ([@ozonerepublic74d77777](https://github.com/ozonerepublic74d77777)) — Co-founder & contributor
+
 ## Roadmap
 
 1. **iOS lock** - Screen Time APIs (`FamilyControls`, `ManagedSettings`,
