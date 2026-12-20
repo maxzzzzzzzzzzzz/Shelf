@@ -8,15 +8,15 @@ and as a **Windows desktop app** (Electron). Both share the same idea: pick a
 book, start a focus session, and the app keeps you there while it counts the
 times you left.
 
-## Screenshots
+## Screenshots (desktop)
 
 | Light mode | Dark mode |
 | --- | --- |
-| ![Shelf in light mode](docs/screenshots/light-mode.png) | ![Shelf in dark mode](docs/screenshots/dark-mode.png) |
+| ![Shelf desktop in light mode](docs/screenshots/light-mode.png) | ![Shelf desktop in dark mode](docs/screenshots/dark-mode.png) |
 
 | Find books | Stats |
 | --- | --- |
-| ![Find books screen](docs/screenshots/find-books.png) | ![Stats screen](docs/screenshots/stats.png) |
+| ![Find books screen (desktop)](docs/screenshots/find-books.png) | ![Stats screen (desktop)](docs/screenshots/stats.png) |
 
 ## What it does
 
