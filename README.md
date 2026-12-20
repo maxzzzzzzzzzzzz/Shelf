@@ -1,0 +1,201 @@
+# Shelf
+
+A focus reader: lock yourself into a book for a set time and keep score of every
+distraction.
+
+Shelf runs as a **mobile app** (Expo / React Native, Android + iOS, web preview)
+and as a **Windows desktop app** (Electron). Both share the same idea: pick a
+book, start a focus session, and the app keeps you there while it counts the
+times you left.
+
+## What it does
+
+### Shelf and library
+
+- A curated starter shelf of public-domain classics, bundled offline.
+- Import your own books: **EPUB**, **PDF**, **TXT** and **Markdown**.
+- Discover more: search **Project Gutenberg** or the **Internet Archive** and
+  download straight onto the shelf (PDF editions open in the built-in reader).
+- Cover art extracted from EPUBs, per-book progress, a search field and
+  rename/delete for imported books (deleting also removes the book file, cover,
+  progress and saved notes).
+- **Collections**: tag any book - curated or imported - with labels like
+  "Classics", "Philosophy" or your own "Summer Reading List", and filter the
+  shelf by tag. A collection exists while at least one book carries its tag.
+
+### Reader
+
+- EPUB rendering with epub.js inside a WebView, PDF with pdf.js (lazy pages),
+  plain text natively.
+- Tap left/right to turn pages, font-size controls shared across books.
+- **Search within a book** - full-text search for EPUB (Search tab in the reader panel), PDF (search overlay) and TXT (search bar), and jump straight to the match.
+- Select a passage to **highlight** it (with instant undo), **define** a word, or
+  **save** it to your words list. A panel keeps Contents, Bookmarks, Highlights
+  and Words per book.
+- Reading position and percentage are saved per book; highlights and words are
+  gathered across all books in the **Notes** tab.
+- The dictionary merges every sense Wiktionary returns, labelled by part of
+  speech - the common meaning is not hidden behind an archaic one.
+
+### Focus sessions
+
+- 15/25/45/60 minute presets or any custom length (1-180 minutes).
+- Leaving the app pauses the clock and counts as one interruption; coming back
+  resumes exactly where you were.
+- A running session survives being backgrounded, killed or restarted: the app
+  reopens straight into the session with the time that is actually left.
+- A **daily reading goal** progress card on the shelf, plus an optional daily
+  reminder notification at 8 pm.
+
+### The lock
+
+- **Android** (dev build): an Accessibility service closes distracting apps
+  while a session runs. Two modes: **strict hardcore** (everything blocked except
+  Shelf, the launcher, system essentials and your keep-list) or **blocklist**.
+  The system Settings app can never be kept - it is where the service is turned
+  off. A commitment passcode protects ending a session early and changing the
+  lock, and your own **lock message** is shown when you try to leave a session
+  (and echoed as a toast when the lock closes an app). See
+  `docs/ANDROID-SETUP.md`.
+- **iOS**: Guided Access guidance for now; a real Screen Time lock needs the
+  Family Controls entitlement. See `docs/APPLE-SETUP.md`.
+- **Windows desktop**: blocked apps are force-closed during a session, in
+  strict mode every windowed app that isn't allowlisted.
+
+### Stats
+
+- Minutes read, day streak, sessions finished, breaks taken.
+- **Reading speed**: average words per minute from exact word counts (EPUB spine text, PDF text layer, text files), a speed trend chart, improvement versus earlier sessions, and the estimated time left in the book you are currently reading.
+- Last-7-days chart, per-book reading time, recent session history.
+- Export the history as JSON or clear it.
+
+### Predictions
+
+- The shelf shows **"~N days to finish <book>"** at your speed and daily pace.
+- **Today's target adjusts to stay on track**: falling behind raises the suggested minutes ("read 45 min today"), meeting it lowers them.
+- All of it is plain math in `src/lib/speed.ts`, unit-tested.
+
+### Settings, backup and onboarding
+
+- Theme preference (System / Light / Dark), default font size, daily goal,
+  reminder toggle.
+- **Back up / restore reading data**: shelf metadata, reading positions,
+  session history and every highlight, word and bookmark - restored by merging,
+  never overwriting newer data. Book files themselves stay in the library.
+- A guided tour that appears on first install **and after every update**
+  (keyed by app version), replayable from Settings.
+
+## Run it
+
+```bash
+npm install
+npx expo start
+```
+
+Scan the QR code with **Expo Go** on your phone, or press `w` for the browser
+preview. Some things (the Android hard lock, notifications in a dev client)
+need a development build - see `docs/ANDROID-SETUP.md`.
+
+## Desktop app (Windows)
+
+`desktop/` is a real Electron app with an NSIS installer - no browser involved.
+
+```bash
+cd desktop
+npm install
+npm start                 # run in development
+npm run smoke             # headless-ish smoke test (exit code 1 on a broken window)
+npx electron-builder --win nsis   # build "Shelf Setup <version>.exe"
+```
+
+The installer lands in `desktop/dist/`. Settings live in `%APPDATA%\Shelf\`.
+A running focus session is persisted to disk and re-armed if the app restarts,
+and strict mode never kills its own process tree. The desktop app mirrors the
+mobile feature set (shelf search, collections, notes library, weekly and
+per-book stats, reading speed, backup/restore, in-book search and the guided
+tour); the remaining gaps are tracked in `docs/DESKTOP-PARITY.md`.
+
+## Quality
+
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint        # expo lint
+npm test            # node --test on tests/*.test.ts (92 tests)
+npm run check       # all three
+npx expo-doctor     # dependency/config health
+```
+
+The tests cover the pure logic - streak and stats math, session timing,
+backup parsing/merging, dictionary sense collection, OPDS parsing, format
+detection, concurrency, HTML escaping and reader defaults - so they run in plain
+Node with no emulator.
+
+CI (`.github/workflows/ci.yml`) runs typecheck, lint and tests on Ubuntu, and
+the desktop smoke test on Windows.
+
+## Project layout
+
+```
+src/
+  app/                     # Expo Router routes
+    _layout.tsx            # root stack
+    (tabs)/_layout.tsx     # bottom tabs: Shelf / Notes / Stats
+    (tabs)/index.tsx       # shelf, focus session setup, goal card, book menu
+    (tabs)/notes.tsx       # highlights and saved words across all books
+    (tabs)/stats.tsx       # streak, charts, per-book totals, history actions
+    reader/[id].tsx        # reader + focus-session engine (timer, lock, passcode)
+    discover.tsx           # catalog search
+    browse.tsx             # in-app catalog browser
+    lock-settings.tsx      # lock mode, keep/block lists, passcode
+    settings.tsx           # theme, font, goal, reminder, backup, tour
+  components/              # reader views (EPUB/PDF/text, native + web),
+                           # download ring, tab icons, onboarding tour
+  content/catalog.ts       # curated starter catalog
+  lib/
+    library.ts             # book files, imports, downloads, covers, delete/rename
+    storage.ts             # AsyncStorage keys and persistence
+    readerState.ts         # per-book highlights/bookmarks/words storage
+    readerHtml.ts          # EPUB bridge page (epub.js, panels, annotations)
+    pdfHtml.ts             # PDF bridge page (pdf.js)
+    session.ts             # pure session math (hint parsing, countdown, clock)
+    stats.ts               # pure stats helpers (streak, per-day, per-book)
+    backup.ts              # create/restore backups (IO)
+    backupFormat.ts        # pure backup parsing and item-level merging
+    lock.ts / lockRules.ts # lock settings + pure keep-list rules
+    blocker.ts             # bridge to the Android focus-lock module
+    reminders.ts(.web)     # daily local notification
+    dictionary.ts          # Wiktionary lookup + sense collection
+    onboarding.ts          # tour steps, version-keyed show rule
+    reading.ts             # shared font-scale clamp
+    theme.tsx              # light/dark palettes + preference
+    opds.ts / gutenberg.ts / archive.ts / catalog.ts  # catalog sources
+    format.ts / async.ts / types.ts                    # small shared helpers
+modules/
+  blocker/                 # local Expo module (Android Accessibility service)
+desktop/                   # Electron app: main process, renderer, smoke tests
+assets/                    # icons, bundled books, vendored reader engines
+docs/                      # setup, store, privacy, reader-engine and signing docs
+tests/                     # node --test suite for the pure logic
+tools/                     # icon generation script
+```
+
+## Docs
+
+- `docs/ANDROID-SETUP.md` - dev build, enabling the focus lock, lock modes.
+- `docs/APPLE-SETUP.md` - Apple account, builds, the Screen Time entitlement.
+- `docs/PLAY-STORE-LISTING.md` / `docs/PRIVACY-POLICY.md` /
+  `docs/PLAY-PERMISSIONS-JUSTIFICATION.md` - Play Store material.
+- `docs/WINDOWS-SIGNING.md` - signing the desktop installer.
+- `docs/DESKTOP-PARITY.md` - feature parity between the mobile and desktop apps
+  (and the rule that keeps them from drifting).
+- `docs/READER-ENGINES.md` / `docs/READER-PORT.md` - vendored reader engines and
+  the mobile/desktop port checklist.
+
+## Roadmap
+
+1. **iOS lock** - Screen Time APIs (`FamilyControls`, `ManagedSettings`,
+   `DeviceActivity`) once the Family Controls entitlement is approved.
+2. **Release pipeline** - `expo-updates` wired to `runtimeVersion`, signed
+   desktop installer, store submissions.
+3. **More polish** - per-book session detail, reading reminders at a time you
+   choose, and full-file backups (including the book binaries).

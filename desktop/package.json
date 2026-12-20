@@ -1,0 +1,45 @@
+{
+  "name": "shelf-desktop",
+  "productName": "Shelf",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Focus reader for Windows - blocks distracting apps while you read.",
+  "author": "Shelf",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --test-profile --smoke",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^25.1.0"
+  },
+  "build": {
+    "appId": "com.shelf.desktop",
+    "productName": "Shelf",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Shelf"
+    }
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1"
+  }
+}

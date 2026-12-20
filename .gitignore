@@ -7,6 +7,10 @@ node_modules/
 .expo/
 dist/
 web-build/
+
+# Electron build output (desktop/dist, desktop/dist2, ...)
+desktop/dist*/
+desktop/release/
 expo-env.d.ts
 
 # Native
@@ -39,3 +43,7 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# local module build artifacts
+modules/**/android/.gradle/
+modules/**/android/build/

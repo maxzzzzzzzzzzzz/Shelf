@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shelf</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-theme="light">
+    <header id="topbar">
+      <div class="brand">SHELF<span class="tagline">Read instead.</span></div>
+      <div class="topActions">
+        <span id="statsLine" class="statsLine"></span>
+        <button id="themeBtn" class="btn ghost iconBtn" title="Toggle theme">☾</button>
+        <button id="statsBtn" class="btn ghost">Stats</button>
+        <button id="notesBtn" class="btn ghost">Notes</button>
+        <button id="findBtn" class="btn">Find books</button>
+        <button id="settingsBtn" class="btn ghost">Settings</button>
+      </div>
+    </header>
+
+    <main>
+      <section id="shelfView">
+        <div class="hero">
+          <h1>Your shelf</h1>
+          <p>Pick a book, start a focus session, and let Shelf keep the noise out.</p>
+        </div>
+        <input id="shelfSearch" class="shelfSearch" type="search" placeholder="Search your shelf" />
+        <div id="tagFilterRow" class="tagFilterRow hidden"></div>
+        <div id="goalCard" class="goalCard hidden"></div>
+        <div id="shelfGrid" class="grid"></div>
+        <div id="shelfEmpty" class="emptyCard hidden"></div>
+      </section>
+
+      <section id="readerView" class="hidden">
+        <div id="readerTopbar">
+          <button id="backBtn" class="btn ghost">‹ Back</button>
+          <span id="readerTitle" class="readerTitle"></span>
+          <button id="tocBtn" class="btn ghost" title="Contents">☰</button>
+          <button id="docFindBtn" class="btn ghost hidden" title="Find in document">⌕</button>
+          <button id="fontDown" class="btn ghost">A−</button>
+          <button id="fontUp" class="btn ghost">A+</button>
+          <span id="sessionClock" class="sessionClock hidden"></span>
+        </div>
+        <div id="readerWrap">
+          <button id="prevPage" class="pageBtn prev" aria-label="Previous page">‹</button>
+          <div id="readerHost"></div>
+          <button id="nextPage" class="pageBtn next" aria-label="Next page">›</button>
+        </div>
+
+        <div id="docFindRow" class="docFindRow hidden">
+          <input id="docFindInput" type="search" placeholder="Find in document" />
+          <span id="docFindCount" class="docFindCount"></span>
+          <button id="docFindPrev" class="btn ghost smallBtn">‹</button>
+          <button id="docFindNext" class="btn ghost smallBtn">›</button>
+          <button id="docFindClose" class="btn ghost smallBtn">✕</button>
+        </div>
+
+        <aside id="readerPanel" class="readerPanel hidden">
+          <div class="panelTabs">
+            <button class="panelTab active" data-tab="contents">Contents</button>
+            <button class="panelTab" data-tab="bookmarks">Bookmarks</button>
+            <button class="panelTab" data-tab="highlights">Highlights</button>
+            <button class="panelTab" data-tab="search">Search</button>
+            <button class="panelTab" data-tab="words">Words</button>
+            <button id="panelClose" class="panelClose">✕</button>
+          </div>
+          <div id="panelBody" class="panelBody"></div>
+        </aside>
+
+        <div id="selectionBar" class="selectionBar hidden">
+          <button id="selHighlight" class="selBtn">Highlight</button>
+          <button id="selDefine" class="selBtn">Define</button>
+          <button id="selSave" class="selBtn">Save word</button>
+        </div>
+
+        <div id="undoBar" class="selectionBar hidden">
+          <button id="undoBtn" class="selBtn">✓ Highlighted · Undo</button>
+        </div>
+
+        <div id="definitionCard" class="definitionCard hidden">
+          <div class="definitionHeader">
+            <span id="definitionWord"></span>
+            <button id="definitionClose" class="panelClose">✕</button>
+          </div>
+          <div id="definitionBody"></div>
+        </div>
+      </section>
+
+      <section id="notesView" class="hidden">
+        <div class="statsHeader">
+          <button id="notesBackBtn" class="btn ghost">‹ Back</button>
+          <h1>Words worth keeping</h1>
+        </div>
+        <div class="notesSegmentRow">
+          <button id="notesHighlightsTab" class="segment active">Highlights</button>
+          <button id="notesWordsTab" class="segment">Words</button>
+        </div>
+        <div id="notesList"></div>
+      </section>
+
+      <section id="statsView" class="hidden">
+        <div class="statsHeader">
+          <button id="statsBackBtn" class="btn ghost">‹ Back</button>
+          <h1>Your reading life</h1>
+        </div>
+        <div id="statGrid" class="statGrid"></div>
+        <h2 class="statsSubhead">Last 7 days</h2>
+        <div id="weekChart" class="weekChart"></div>
+        <h2 class="statsSubhead">Speed trend</h2>
+        <div id="speedChart" class="weekChart"></div>
+        <h2 class="statsSubhead">By book</h2>
+        <div id="bookTotals"></div>
+        <div id="finishCard"></div>
+        <div class="statsSubheadRow">
+          <h2 class="statsSubhead">Recent sessions</h2>
+          <div class="historyActions">
+            <button id="exportStatsBtn" class="btn ghost smallBtn">Export</button>
+            <button id="clearStatsBtn" class="btn ghost smallBtn dangerText">Clear history</button>
+          </div>
+        </div>
+        <div id="sessionList"></div>
+      </section>
+    </main>
+
+    <aside id="settingsPanel" class="panel hidden">
+      <h2>Blocked during sessions</h2>
+      <p class="muted">These apps are force-closed while a focus session runs.</p>
+      <div id="blockList" class="blockList"></div>
+
+      <h2>Session length</h2>
+      <div id="durationRow" class="durationRow"></div>
+      <input id="customDurationField" type="number" min="1" max="180" placeholder="Custom minutes" />
+
+      <h2>Daily goal</h2>
+      <p class="muted">Shown on the shelf as today's progress.</p>
+      <input id="goalMinutesField" type="number" min="0" max="180" placeholder="20" />
+
+      <h2>Lock message</h2>
+      <p class="muted">Shown when you try to end a session. Use {minutes} for the session length.</p>
+      <textarea id="lockMessageField" rows="2" maxlength="140" placeholder="You chose this. Stay with the book."></textarea>
+
+      <h2>Reminders</h2>
+      <label class="checkRow"><input type="checkbox" id="reminderCheck" /> Remind me at 8 pm to read (while Shelf is open)</label>
+
+      <h2>Hardcore mode</h2>
+      <label class="checkRow"><input type="checkbox" id="strictModeCheck" /> Close every other app with a window during a session</label>
+
+      <h2>Extra blocked apps</h2>
+      <input id="customBlockedField" type="text" placeholder="e.g. notepad.exe, obs64.exe" />
+
+      <h2>Commitment passcode</h2>
+      <p class="muted">When set, ending a session early requires this passcode.</p>
+      <input id="passcodeField" type="password" placeholder="New passcode (empty = keep)" />
+      <input
+        id="currentPasscodeField"
+        type="password"
+        class="hidden"
+        placeholder="Current passcode (required to change)"
+      />
+      <label class="checkRow"><input type="checkbox" id="clearPass" /> Remove passcode</label>
+
+      <h2>Your data</h2>
+      <div class="backupRow">
+        <button id="backupExportBtn" class="btn">Back up</button>
+        <button id="backupImportBtn" class="btn">Restore</button>
+      </div>
+      <p class="muted">Backs up your shelf, stats, collections and settings (not the book files).</p>
+
+      <h2>Updates</h2>
+      <input id="updateUrlField" type="text" placeholder="Update feed URL - JSON: {version, url, notes}" />
+      <div class="versionRow">
+        <span id="versionLabel" class="muted"></span>
+        <button id="checkUpdateBtn" class="btn">Check for updates</button>
+      </div>
+      <div id="updateResult" class="muted"></div>
+
+      <div class="panelFooter">
+        <button id="saveSettingsBtn" class="btn primary">Save</button>
+      </div>
+    </aside>
+
+    <aside id="findPanel" class="panel hidden">
+      <h2>Find books</h2>
+      <p class="muted">Search Project Gutenberg's public-domain library.</p>
+      <div class="findRow">
+        <input id="findQuery" type="text" placeholder="Title or author…" />
+        <button id="findSearchBtn" class="btn">Search</button>
+      </div>
+      <button id="findImportBtn" class="btn panelAction">+ Import EPUB from this PC</button>
+      <div class="findSources">
+        <p class="muted">Or browse a catalog in the app - books you pick are added to your shelf.</p>
+        <div class="catalogChips">
+          <button class="btn ghost catalogChip" data-url="https://openlibrary.org">Open Library</button>
+          <button class="btn ghost catalogChip" data-url="https://standardebooks.org/ebooks">Standard Ebooks</button>
+          <button class="btn ghost catalogChip" data-url="https://archive.org/details/books">Internet Archive</button>
+          <button class="btn ghost catalogChip" data-url="https://www.gutenberg.org/ebooks/">Gutenberg</button>
+        </div>
+      </div>
+      <div id="findResults"></div>
+    </aside>
+
+    <div id="browserOverlay" class="browserOverlay hidden">
+      <div class="browserBar">
+        <button id="browserBack" class="btn ghost" title="Back">‹</button>
+        <button id="browserForward" class="btn ghost" title="Forward">›</button>
+        <button id="browserReload" class="btn ghost" title="Reload">⟳</button>
+        <span id="browserHost" class="browserHost"></span>
+        <button id="browserClose" class="btn ghost" title="Close">✕</button>
+      </div>
+      <div id="browserSurface" class="browserSurface"></div>
+    </div>
+
+    <div id="bookMenuModal" class="modal hidden">
+      <div class="modalCard">
+        <h3 id="bookMenuTitle"></h3>
+        <p class="muted">What do you want to do?</p>
+        <button id="bookMenuTags" class="btn modalAction">Collections</button>
+        <button id="bookMenuRename" class="btn modalAction">Rename</button>
+        <button id="bookMenuDelete" class="btn modalAction dangerText">Delete</button>
+        <div class="modalActions">
+          <button id="bookMenuCancel" class="btn ghost">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="renameModal" class="modal hidden">
+      <div class="modalCard">
+        <h3>Rename book</h3>
+        <input id="renameInput" type="text" placeholder="Book title" />
+        <div class="modalActions">
+          <button id="renameCancelBtn" class="btn ghost">Cancel</button>
+          <button id="renameSaveBtn" class="btn primary">Save</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="tagModal" class="modal hidden">
+      <div class="modalCard">
+        <h3>Collections</h3>
+        <p id="tagModalBook" class="muted"></p>
+        <div id="tagDraftRow" class="tagFilterRow"></div>
+        <div class="tagInputRow">
+          <input id="tagInput" type="text" placeholder="New collection" />
+          <button id="tagAddBtn" class="btn">Add</button>
+        </div>
+        <div class="modalActions">
+          <button id="tagCancelBtn" class="btn ghost">Cancel</button>
+          <button id="tagSaveBtn" class="btn primary">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="endModal" class="modal hidden">
+      <div class="modalCard">
+        <h3 id="endModalTitle">End focus session?</h3>
+        <p id="endLockMessage" class="lockMessage"></p>
+        <p id="endModalHint" class="muted"></p>
+        <input id="passcodeInput" type="password" placeholder="Passcode" class="hidden" />
+        <div class="modalActions">
+          <button id="cancelEndBtn" class="btn ghost">Keep reading</button>
+          <button id="confirmEndBtn" class="btn danger">End session</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sessionBar" class="sessionBar hidden">
+      <span class="sessionLabel">Focus</span>
+      <span id="sessionTime" class="sessionTime"></span>
+      <span id="killBadge" class="killBadge"></span>
+      <button id="endSessionBtn" class="btn danger">End session</button>
+    </div>
+
+    <div id="tourOverlay" class="tourOverlay hidden">
+      <div id="tourKicker" class="tourKicker"></div>
+      <h1 id="tourTitle" class="tourTitle"></h1>
+      <p id="tourBody" class="tourBody"></p>
+      <div id="tourDots" class="tourDots"></div>
+      <button id="tourNextBtn" class="btn primary tourBtn">Next</button>
+      <button id="tourSkipBtn" class="btn ghost">Skip</button>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="../assets/jszip.min.js"></script>
+    <script src="../assets/epub.min.js"></script>
+    <script src="pdfView.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

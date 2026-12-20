@@ -1,0 +1,97 @@
+# Desktop parity: keeping the two apps in step
+
+Shelf ships as **two separate apps** that implement the same product:
+
+- **Mobile** - the Expo / React Native app in `src/` (Android, iOS, web preview).
+- **Desktop** - the Electron app in `desktop/` (Windows).
+
+They share no UI code: the mobile app is React Native, the desktop app is plain
+HTML/CSS/JS in `desktop/renderer/` on top of an Electron main process. That
+means every feature has to be built twice, and it is easy for one to get a
+feature (or a bug fix) that the other never receives. That is exactly what
+happened here before this document existed: the desktop app had fallen behind
+on collections, notes, search, speed stats, backup and the guided tour.
+
+## The rule
+
+**A behaviour change is not done until both apps agree, or this table says
+why not.**
+
+- When you add or change a feature in one app, either port it to the other in
+  the same change, or add/update a row here marking it as missing.
+- Bug fixes count: a fix that only lands on one platform is half a fix.
+- If both apps share a data format (backup JSON, session records), keep the
+  shapes documented and compatible - or say explicitly that they are not.
+- Pure logic should live in a module both sides can test: on mobile
+  `src/lib/*.ts` with `tests/*.test.ts`; on desktop, `desktop/smoke.js` runs the
+  Electron smoke checks in CI.
+
+## Current parity
+
+✅ = present, ⚠️ = partial, ❌ = missing.
+
+| Feature | Mobile | Desktop |
+| --- | --- | --- |
+| Shelf with bundled + imported books | ✅ | ✅ |
+| Cover art from EPUBs | ✅ | ✅ |
+| Catalog search / Find books | ✅ | ✅ |
+| In-app catalog browser | ✅ | ✅ |
+| Shelf search | ✅ | ✅ |
+| Collections / tags + filter | ✅ | ✅ |
+| Rename / delete imported books | ✅ | ✅ |
+| EPUB reader | ✅ | ✅ |
+| PDF and TXT readers | ✅ | ✅ |
+| Font size controls | ✅ | ✅ |
+| In-book search | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
+| Position tracking / resume | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
+| Highlights (+ undo, highlights tab) | ✅ | ✅ |
+| Bookmarks | ✅ | ✅ |
+| Saved words + dictionary | ✅ | ✅ |
+| Notes library across books | ✅ | ✅ |
+| Focus sessions | ✅ | ✅ |
+| Custom session length | ✅ | ✅ |
+| Session survives a restart | ✅ | ✅ |
+| Hard app lock | ✅ Android only (accessibility) | ✅ (process killer) |
+| Lock message | ✅ incl. native toast on Android | ✅ end dialog + kill toast |
+| Commitment passcode | ✅ | ✅ |
+| Daily goal | ✅ | ✅ |
+| Daily reminder | ✅ OS-scheduled | ⚠️ only while the app runs |
+| Stats dashboard (streak, week, per book) | ✅ | ✅ |
+| Reading speed / WPM / time to finish | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
+| Backup / restore | ✅ | ✅ (shared format) |
+| Onboarding tour (per app version) | ✅ | ✅ |
+
+## Known structural differences
+
+These are gaps that need real work, not a small port:
+
+1. **Reminders**: the mobile app schedules them with the OS, so they fire with
+   the app closed. The desktop app can only notify while it is running (or it
+   would need a background service / scheduled task).
+2. **Book files are not part of any backup**: both apps back up metadata,
+   positions, history and notes only. A restored imported book needs its file
+   re-imported.
+3. **Different implementations of the same reader**: the two apps share the
+   epub.js and pdf.js engines but not the wrapper code. A fix in one wrapper
+   (e.g. page-turn serialization) has to be mirrored by hand in the other.
+
+## Shared backup format
+
+Both apps read and write the same envelope:
+
+```json
+{
+  "app": "shelf",
+  "version": 1,
+  "exportedAt": 0,
+  "fontScale": 100,
+  "imported": [ { "id": "...", "title": "...", "author": "...", "format": "epub", "source": {} } ],
+  "progress": { "<bookId>": { "location": "...", "percent": 0.5, "updatedAt": 0 } },
+  "sessions": [ { "id": "...", "bookId": "...", "plannedMinutes": 25, "secondsRead": 600, "interruptions": 1, "completed": true, "endedAt": 0 } ],
+  "readerStates": { "<bookId>": { "bookmarks": [], "highlights": [], "vocab": [] } },
+  "desktop": { "settings": {} }
+}
+```
+
+`desktop` is optional and ignored by the mobile app. The desktop app also
+still accepts its older `app: "shelf-desktop"` files.

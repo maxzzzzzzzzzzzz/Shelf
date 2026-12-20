@@ -1,0 +1,208 @@
+import { Asset } from 'expo-asset';
+import { File } from 'expo-file-system';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import WebView, { type WebViewMessageEvent } from 'react-native-webview';
+
+import { lookupWord } from '@/lib/dictionary';
+import { buildHtml, emptyBookState, type ReaderBookState } from '@/lib/readerHtml';
+import { loadReaderState, saveReaderState } from '@/lib/readerState';
+import { useTheme, type Palette } from '@/lib/theme';
+import type { ReaderLocation } from '@/lib/types';
+
+type Props = {
+  bookId: string;
+  fileUri: string;
+  initialLocation: string | null;
+  fontScale: number;
+  onLocation: (location: ReaderLocation) => void;
+};
+
+export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLocation }: Props) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [html, setHtml] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // The WebView renderer is a separate process on Android/iOS: when it dies
+  // the app would crash too unless the event is handled. Remounting the
+  // WebView gives it a fresh renderer.
+  const [crashed, setCrashed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const webviewRef = useRef<{ injectJavaScript: (javascript: string) => void } | null>(null);
+  const initialLocationRef = useRef(initialLocation);
+  const onLocationRef = useRef(onLocation);
+  const paletteRef = useRef(colors);
+
+  // Keep the latest values without mutating a ref during render.
+  useEffect(() => {
+    onLocationRef.current = onLocation;
+  }, [onLocation]);
+
+  useEffect(() => {
+    paletteRef.current = colors;
+  }, [colors]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const bookBase64 = await new File(fileUri).base64();
+        const engineAsset = Asset.fromModule(require('../../assets/reader/epub.min.js.txt'));
+        const jszipAsset = Asset.fromModule(require('../../assets/reader/jszip.min.js.txt'));
+        await Promise.all([engineAsset.downloadAsync(), jszipAsset.downloadAsync()]);
+        const engineUri = engineAsset.localUri ?? engineAsset.uri;
+        const jszipUri = jszipAsset.localUri ?? jszipAsset.uri;
+        const [epubJsSource, jszipSource] = await Promise.all([
+          new File(engineUri).text(),
+          new File(jszipUri).text(),
+        ]);
+
+        let bookState: ReaderBookState = emptyBookState;
+        try {
+          bookState = await loadReaderState(bookId);
+        } catch {}
+
+        if (!cancelled) {
+          setHtml(
+            buildHtml(
+              jszipSource,
+              epubJsSource,
+              bookBase64,
+              initialLocationRef.current,
+              bookState,
+              paletteRef.current
+            )
+          );
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : 'Could not open this book.');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [fileUri, bookId]);
+
+  useEffect(() => {
+    webviewRef.current?.injectJavaScript(
+      `window.__setFontSize && window.__setFontSize(${fontScale}); true;`
+    );
+  }, [fontScale]);
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    try {
+      const data = JSON.parse(event.nativeEvent.data) as {
+        type: string;
+        cfi?: string;
+        percent?: number;
+        state?: ReaderBookState;
+        requestId?: string;
+        word?: string;
+        message?: string;
+      };
+      if (data.type === 'location') {
+        onLocationRef.current({ cfi: data.cfi ?? '', percent: data.percent ?? 0 });
+      } else if (data.type === 'state:save' && data.state) {
+        saveReaderState(bookId, data.state).catch(() => {});
+      } else if (data.type === 'lookup' && data.requestId && data.word) {
+        lookupWord(data.word).then((result) => {
+          webviewRef.current?.injectJavaScript(
+            `window.__dictionary && window.__dictionary(${JSON.stringify(
+              data.requestId
+            )}, ${JSON.stringify(result)}); true;`
+          );
+        });
+      } else if (data.type === 'error' && data.message) {
+        setError(data.message);
+      }
+    } catch {
+      // ignore malformed messages
+    }
+  };
+
+  if (error) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText}>{error}</Text>
+      </View>
+    );
+  }
+
+  if (crashed) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText}>The reader stopped unexpectedly.</Text>
+        <Pressable
+          style={styles.retryButton}
+          onPress={() => {
+            setCrashed(false);
+            setReloadKey((key) => key + 1);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Reopen book"
+        >
+          <Text style={styles.retryText}>Reopen book</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (!html) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={colors.accent} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <WebView
+        key={reloadKey}
+        ref={(instance) => {
+          webviewRef.current = instance;
+        }}
+        originWhitelist={['*']}
+        source={{ html }}
+        style={styles.webview}
+        onMessage={handleMessage}
+        onRenderProcessGone={() => setCrashed(true)}
+        onContentProcessDidTerminate={() => setCrashed(true)}
+        scrollEnabled={false}
+        domStorageEnabled
+        javaScriptEnabled
+        // Only in-webview content may load. Handing a link to another app
+        // (intent:, market:, mailto:, ...) would background the reader - and
+        // during a focus session that app is bounced, so the user lands on
+        // the home screen.
+        onShouldStartLoadWithRequest={(request) => {
+          const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(request.url)?.[1]?.toLowerCase();
+          return !scheme || ['about', 'data', 'blob', 'file'].includes(scheme);
+        }}
+      />
+    </View>
+  );
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.paper },
+    webview: { flex: 1, backgroundColor: colors.paper },
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.paper,
+      padding: 24,
+    },
+    errorText: { color: colors.danger, textAlign: 'center', fontSize: 14 },
+    retryButton: {
+      backgroundColor: colors.accent,
+      borderRadius: 12,
+      paddingHorizontal: 22,
+      paddingVertical: 11,
+    },
+    retryText: { color: colors.bg, fontWeight: '700', fontSize: 14 },
+  });

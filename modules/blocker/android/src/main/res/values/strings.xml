@@ -1,0 +1,4 @@
+<resources>
+  <string name="shelf_accessibility_label">Shelf focus lock</string>
+  <string name="shelf_accessibility_description">Shelf uses this to keep distracting apps closed while a reading session runs.</string>
+</resources>
