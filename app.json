@@ -26,7 +26,8 @@
           "enableBackgroundPlayback": true
         }
       ],
-      "onnxruntime-react-native"
+      "onnxruntime-react-native",
+      "./plugins/withVersionNumber"
     ],
     "ios": {
       "supportsTablet": true,
