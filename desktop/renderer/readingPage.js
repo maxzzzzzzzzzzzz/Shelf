@@ -63,6 +63,26 @@ var ShelfReading = (function () {
       if (!settling || !anchor) anchor = location.start.cfi;
     });
 
+    /**
+     * The same place, moved off a space. When a page starts with one, epub.js
+     * takes the place for the end of the line before: the previous page.
+     */
+    function steady(place) {
+      try {
+        var contents = rendition.getContents()[0];
+        var range = contents.range(place);
+        var node = range.startContainer;
+        if (node.nodeType !== 3) return place;
+        var skip = node.nodeValue.slice(range.startOffset).search(/\S/);
+        if (skip <= 0) return place;
+        range.setStart(node, range.startOffset + skip);
+        range.collapse(true);
+        return contents.cfiFromRange(range);
+      } catch (e) {
+        return place;
+      }
+    }
+
     function fit() {
       var manager = rendition.manager;
       if (!manager || manager.shelfFit) return;
@@ -76,12 +96,27 @@ var ShelfReading = (function () {
     rendition.started.then(fit);
 
     return {
+      /**
+       * Opens the book at a place. epub.js looks the place up before the letters
+       * have loaded; they then move the text, often by a page. So look again.
+       */
+      open: function (place) {
+        return rendition.display(place).then(function () {
+          var contents = rendition.getContents()[0];
+          return contents && lettersReady(contents.document);
+        }).then(function () {
+          if (!rendition.manager) return;
+          anchor = place;
+          settling = true;
+          return rendition.display(steady(place));
+        });
+      },
       /** Shows the book in another look, on the same page. */
       apply: function (next) {
         look = next;
         rendition.themes.fontSize(look.size + '%');
-        var place = anchor;
-        if (!place || !rendition.manager) return Promise.resolve();
+        if (!anchor || !rendition.manager) return Promise.resolve();
+        var place = steady(anchor);
         fit();
         settling = true;
         rendition.manager.clear();

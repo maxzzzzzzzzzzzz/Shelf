@@ -29,24 +29,25 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     --panel: __PANEL__; --panel-alt: __PANEL_ALT__; --border: __BORDER__;
     --accent: __ACCENT__; --accent-soft: __ACCENT_SOFT__;
   }
-  html, body { margin: 0; padding: 0; height: 100%; background: var(--paper); color: var(--ink); }
-  #viewer { height: 100vh; width: 100vw; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
+  /* The controls have a strip of their own, so they never cover the text. */
+  #viewer { height: calc(100vh - 54px); width: 100vw; }
   .hidden { display: none !important; }
   .icon { vertical-align: -0.3em; pointer-events: none; }
 
   .navArrow {
-    position: fixed; bottom: 14px; width: 46px; height: 46px; border-radius: 23px;
+    position: fixed; bottom: 4px; width: 64px; height: 46px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 26px; color: var(--muted); background: var(--panel-alt);
+    font-size: 24px; color: var(--muted);
     z-index: 10; user-select: none; -webkit-user-select: none; font-family: Georgia, serif;
   }
-  .navArrow.left { left: 14px; }
-  .navArrow.right { right: 14px; }
+  .navArrow.left { left: 6px; }
+  .navArrow.right { right: 6px; }
 
   .tocToggle {
-    position: fixed; top: 10px; right: 10px; width: 38px; height: 38px; border-radius: 19px;
+    position: fixed; bottom: 4px; left: calc(50% - 32px); width: 64px; height: 46px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 17px; color: var(--muted); background: var(--panel-alt); z-index: 11;
+    font-size: 19px; color: var(--muted); z-index: 10;
   }
 
   .panel {
@@ -103,7 +104,6 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
   /* Focus session: only the page, until the controls are called. The page
      edges keep turning pages while the arrows are out of sight. */
   .navArrow, .tocToggle { transition: opacity 0.5s ease; }
-  body[data-room] .tocToggle { top: 44px; }
   body[data-room='quiet'] .navArrow, body[data-room='quiet'] .tocToggle { opacity: 0; }
   body[data-room='quiet'] .tocToggle { pointer-events: none; }
 
@@ -343,12 +343,21 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 
   rendition.on('relocated', function (loc) {
     selectionBar.classList.add('hidden');
-    var percent = loc.start.percentage || 0;
-    try { if (book.locations.length()) percent = book.locations.percentageFromCfi(loc.start.cfi); } catch (e) {}
-    currentLocation = { cfi: loc.start.cfi, percent: percent, href: loc.start.href };
+    currentLocation = { cfi: loc.start.cfi, percent: null, href: loc.start.href };
+    measure();
     postPlace(!reading.settled());
     byHand = false;
   });
+
+  // Stays null until the book is measured; the app then keeps the last known
+  // percentage. Reporting 0 instead would lose the reader's place.
+  function measure() {
+    try {
+      if (book.locations.length()) {
+        currentLocation.percent = book.locations.percentageFromCfi(currentLocation.cfi);
+      }
+    } catch (e) {}
+  }
 
   function postPlace(turned) {
     var contents = rendition.getContents()[0];
@@ -827,12 +836,14 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
   function startLocations() {
     book.ready
       .then(function () { return book.locations.generate(1024); })
-      .then(function () { post({ type: 'ready' }); })
+      .then(function () {
+        if (currentLocation) { measure(); postPlace(false); }
+        post({ type: 'ready' });
+      })
       .catch(function () {});
   }
   function display(target) {
-    return rendition
-      .display(target || undefined)
+    return (target ? reading.open(target) : rendition.display())
       .catch(function (err) { post({ type: 'error', message: String(err) }); })
       .then(startLocations);
   }

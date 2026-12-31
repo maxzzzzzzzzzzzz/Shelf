@@ -27,7 +27,8 @@ export type ReaderLocation = {
   /** The reader turned the page, not the voice. */
   byHand?: boolean;
   cfi: string;
-  percent: number;
+  /** Null until the book has been measured, moments after it opens. */
+  percent: number | null;
   chapterWords?: number | null;
 };
 

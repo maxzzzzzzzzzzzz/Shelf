@@ -27,7 +27,7 @@
         }
       ],
       "onnxruntime-react-native",
-      "./plugins/withVersionNumber"
+      "./plugins/withAndroidVoice"
     ],
     "ios": {
       "supportsTablet": true,

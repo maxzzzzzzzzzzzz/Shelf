@@ -770,6 +770,7 @@ function attachSmokeRuns(context) {
           const tap = async (key) => { document.querySelector('[data-key="' + key + '"]').click(); await sleep(900); };
           window.tap = tap;
           const spot = new ePub.CFI();
+          window.spotIn = (cfi) => spot.compare(rendition.location.start.cfi, cfi) <= 0 && spot.compare(rendition.location.end.cfi, cfi) >= 0;
           const holds = () => spot.compare(rendition.location.start.cfi, start.cfi) <= 0 && spot.compare(rendition.location.end.cfi, start.cfi) >= 0;
           for (const key of ['size:10', 'size:10', 'spacing:airy', 'margins:wide', 'font:figtree', 'paper:sepia']) {
             await tap(key);
@@ -802,6 +803,16 @@ function attachSmokeRuns(context) {
           turnPage('next');
           await sleep(1000);
           out.stillTurns = rendition.location.start.cfi !== before;
+          // Reopening without turning a page must not lose the place.
+          const place = rendition.location.start.cfi;
+          for (const round of [1, 2]) {
+            closeBook();
+            await sleep(300);
+            await openBook('yellow-wallpaper', 0);
+            await sleep(1500);
+            out['keepsPlace ' + round] = spotIn(place);
+          }
+          out.measured = progressFor('yellow-wallpaper').percent > 0;
           closeBook();
           changeReading(ShelfCore.DEFAULT_READING);
           await sleep(500);

@@ -731,7 +731,7 @@ export default function ShelfScreen() {
               accessibilityRole="button"
               accessibilityLabel="Open lock settings"
             >
-              <Text style={styles.lockChipText}>
+              <Text style={styles.lockChipText} numberOfLines={1}>
                 {lockMode === null
                   ? 'Lock'
                   : lockMode.strict
@@ -1139,6 +1139,9 @@ const makeStyles = (colors: Palette) =>
       marginBottom: 6,
     },
     lockChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       backgroundColor: colors.accentSoft,
       borderRadius: 9,
       paddingHorizontal: 10,
@@ -1165,11 +1168,11 @@ const makeStyles = (colors: Palette) =>
       color: colors.text,
       fontFamily: SERIF,
       fontSize: 28,
-      lineHeight: 34,
+      lineHeight: 40,
       textAlign: 'center',
       marginBottom: 6,
     },
-    heroTextWide: { fontSize: 38, lineHeight: 46, textAlign: 'left' },
+    heroTextWide: { fontSize: 38, lineHeight: 54, textAlign: 'left' },
     heroAuthor: { color: colors.muted, fontSize: 14, marginBottom: 16 },
     heroLeft: { color: colors.text, fontSize: 13, marginBottom: 10 },
     progressTrack: {

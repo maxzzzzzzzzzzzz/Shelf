@@ -139,7 +139,7 @@ export function EpubReader({ bookId, fileUri, initialLocation, onLocation, narra
       if (data.type === 'location') {
         onLocationRef.current({
           cfi: data.cfi ?? '',
-          percent: data.percent ?? 0,
+          percent: data.percent ?? null,
           chapterWords: data.chapterWords,
           turned: data.turned,
           byHand: data.byHand,

@@ -104,7 +104,7 @@ export default function ReaderScreen() {
   const [lockMessage, setLockMessage] = useState('');
 
   const bookRef = useRef<Book | null>(null);
-  const lastLocation = useRef<ReaderLocation | null>(null);
+  const lastLocation = useRef<(ReaderLocation & { percent: number }) | null>(null);
   const remainingRef = useRef(remaining);
   const finishedRef = useRef(false);
   const repeatRef = useRef<(() => void) | null>(null);
@@ -148,7 +148,7 @@ export default function ReaderScreen() {
         return;
       }
       const progress = (await storage.loadProgress())[loaded.id];
-      setInitialLocation(progress && progress.percent > 0 ? progress.location : null);
+      setInitialLocation(progress?.location || null);
       setInitialPercent(progress?.percent ?? 0);
 
       // Pick up a session that survived an app restart instead of trusting
@@ -220,8 +220,13 @@ export default function ReaderScreen() {
     const interval = setInterval(() => {
       persistProgress();
     }, 20000);
+    // Android may close a background app without warning.
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') persistProgress();
+    });
     return () => {
       clearInterval(interval);
+      subscription.remove();
       persistProgress();
     };
   }, [persistProgress]);
@@ -569,7 +574,12 @@ export default function ReaderScreen() {
     if (settled) ready();
   }, [settled, ready]);
 
-  const handleLocation = useCallback((location: ReaderLocation) => {
+  const handleLocation = useCallback((reported: ReaderLocation) => {
+    // Until the book is measured, how far through it was last time stands.
+    const location = {
+      ...reported,
+      percent: reported.percent ?? lastLocation.current?.percent ?? initialPercent,
+    };
     lastLocation.current = location;
     ready();
     if (lockedInRef.current && !finishedRef.current) {
@@ -580,7 +590,7 @@ export default function ReaderScreen() {
     if (lockedInRef.current && startPercentRef.current === null) {
       startPercentRef.current = location.percent;
     }
-  }, [ready]);
+  }, [ready, initialPercent]);
 
   const handleWordCount = useCallback(
     (words: number) => {
@@ -958,15 +968,16 @@ const makeStyles = (colors: Palette) =>
     fontWeight: '700',
     marginBottom: 12,
   },
+  // The overlay is dark in both themes, so its text is always light.
   overlayTitle: {
-    color: colors.text,
+    color: '#f3ead9',
     fontSize: 28,
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 10,
   },
   overlayBody: {
-    color: colors.muted,
+    color: '#b8ab97',
     fontSize: 15,
     lineHeight: 22,
     textAlign: 'center',

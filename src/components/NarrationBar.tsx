@@ -130,7 +130,7 @@ export function NarrationBar({ state, settings, controls, onStart, onExpand, onC
           accessibilityRole="button"
           accessibilityLabel="Back a sentence"
         >
-          <Text style={styles.stepText}>«</Text>
+          <Icon name="back" color={colors.text} size={20} />
         </Pressable>
         <Pressable
           style={styles.play}
@@ -146,7 +146,7 @@ export function NarrationBar({ state, settings, controls, onStart, onExpand, onC
           accessibilityRole="button"
           accessibilityLabel="Forward a sentence"
         >
-          <Text style={styles.stepText}>»</Text>
+          <Icon name="forward" color={colors.text} size={20} />
         </Pressable>
         <Text style={[state.error ? styles.error : styles.info, styles.grow]} numberOfLines={2}>
           {state.error ?? STATUS[state.status]}
@@ -222,7 +222,6 @@ const makeStyles = (colors: Palette) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    stepText: { color: colors.text, fontSize: 20, fontWeight: '700' },
     option: {
       backgroundColor: colors.cardAlt,
       borderRadius: 10,

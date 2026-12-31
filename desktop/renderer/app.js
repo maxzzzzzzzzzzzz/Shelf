@@ -732,13 +732,14 @@ async function openBook(id, focusMinutes) {
     $('selectionBar').classList.remove('hidden');
   });
 
+  const saved = progressFor(id);
+  let percent = saved?.percent ?? 0;
   rendition.on('relocated', (location) => {
     if (!currentId) return;
     $('selectionBar').classList.add('hidden');
-    let percent = location.start.percentage || 0;
-    try {
-      if (book.locations.length()) percent = book.locations.percentageFromCfi(location.start.cfi);
-    } catch {}
+    // Until the book is measured, how far through it was last time stands.
+    // Saving 0 instead would lose the reader's place.
+    percent = measuredPercent(location.start.cfi) ?? percent;
     currentLocation = { cfi: location.start.cfi, percent, href: location.start.href };
     saveEpubPlace();
     const turned = !reading.page.settled();
@@ -759,10 +760,9 @@ async function openBook(id, focusMinutes) {
     })
     .catch(() => {});
 
-  const saved = progressFor(id);
   const afterDisplay =
-    saved?.cfi && saved.percent > 0
-      ? rendition.display(saved.cfi)
+    saved?.cfi
+      ? reading.page.open(saved.cfi)
       : book.loaded
           .spine
           .then(() => findFirstTextHref(book))
@@ -774,13 +774,30 @@ async function openBook(id, focusMinutes) {
       // The book may have been closed while its first page was loading.
       if (rendition !== opened) return;
       attachEpubNarration(book, rendition);
-      book.ready.then(() => book.locations.generate(1024)).catch(() => {});
+      book.ready
+        .then(() => book.locations.generate(1024))
+        .then(() => {
+          if (rendition !== opened || !currentLocation) return;
+          percent = measuredPercent(currentLocation.cfi) ?? percent;
+          currentLocation.percent = percent;
+          saveEpubPlace();
+        })
+        .catch(() => {});
     });
 
   if (focusMinutes > 0) {
     await startFocus(focusMinutes);
   }
   await Promise.resolve(afterDisplay).catch(() => {});
+}
+
+/** How far through the book a place is; null until the book is measured. */
+function measuredPercent(cfi) {
+  try {
+    return book.locations.length() ? book.locations.percentageFromCfi(cfi) : null;
+  } catch {
+    return null;
+  }
 }
 
 function saveEpubPlace() {
