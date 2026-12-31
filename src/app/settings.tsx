@@ -28,6 +28,7 @@ import { MAX_FONT_SCALE, MIN_FONT_SCALE, clampFontScale } from '@/lib/reading';
 import { disableDailyReminder, enableDailyReminder, loadReminder } from '@/lib/reminders';
 import { storage } from '@/lib/storage';
 import { useTheme, type Palette, type ThemePreference } from '@/lib/theme';
+import { deleteVoice, isVoiceReady } from '@/lib/voice';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -46,6 +47,7 @@ export default function SettingsScreen() {
   const [reminderOn, setReminderOn] = useState(false);
   const [reminderBusy, setReminderBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [voiceReady, setVoiceReady] = useState(isVoiceReady);
   const [tourVisible, setTourVisible] = useState(false);
 
   useEffect(() => {
@@ -353,6 +355,25 @@ export default function SettingsScreen() {
           <Text style={[styles.actionButtonText, styles.dangerText]}>Clear reading history</Text>
         </Pressable>
       </View>
+
+      {voiceReady ? (
+        <>
+          <Text style={styles.sectionLabel}>Read aloud</Text>
+          <View style={styles.card}>
+            <Pressable
+              style={styles.actionButton}
+              onPress={() => deleteVoice().finally(() => setVoiceReady(isVoiceReady()))}
+              accessibilityRole="button"
+              accessibilityLabel="Delete the downloaded voice"
+            >
+              <Text style={styles.actionButtonText}>Delete the downloaded voice</Text>
+            </Pressable>
+            <Text style={styles.rowBody}>
+              Frees about 400 MB. You can download it again from Listen in any book.
+            </Text>
+          </View>
+        </>
+      ) : null}
 
       <Text style={styles.sectionLabel}>Help</Text>
       <View style={styles.card}>

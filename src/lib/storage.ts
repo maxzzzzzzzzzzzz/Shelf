@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { NarrationSettings } from './narration';
 import type {
   ActiveSession,
   Book,
@@ -21,6 +22,7 @@ const KEYS = {
   tags: 'shelf.tags.v1',
   wordCounts: 'shelf.wordCounts.v1',
   lockMessage: 'shelf.lockMessage.v1',
+  narration: 'shelf.narration.v1',
 } as const;
 
 async function load<T>(key: string, fallback: T): Promise<T> {
@@ -67,4 +69,6 @@ export const storage = {
   saveWordCounts: (counts: Record<string, number>) => save(KEYS.wordCounts, counts),
   loadLockMessage: () => load<string>(KEYS.lockMessage, ''),
   saveLockMessage: (message: string) => save(KEYS.lockMessage, message),
+  loadNarration: () => load<NarrationSettings | null>(KEYS.narration, null),
+  saveNarration: (settings: NarrationSettings) => save(KEYS.narration, settings),
 };

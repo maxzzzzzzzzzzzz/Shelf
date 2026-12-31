@@ -47,6 +47,17 @@ times you left.
 - The dictionary merges every sense Wiktionary returns, labelled by part of
   speech - the common meaning is not hidden behind an archaic one.
 
+### Read aloud
+
+- **Listen** in any EPUB, PDF or text file: a natural AI voice reads from the
+  page you are on, highlights the sentence and the word being spoken, and turns
+  the pages. Turn a page yourself and it carries on from there.
+- It pauses at commas, sentences and paragraphs, and takes a quiet breath every
+  few sentences. Ten voices, six speeds.
+- Runs on the device. The voice is one 401 MB download, then works offline; book
+  text is never sent anywhere. Needs a development or store build on mobile (not
+  Expo Go, not the web preview). How it works: `docs/READ-ALOUD.md`.
+
 ### Focus sessions
 
 - 15/25/45/60 minute presets or any custom length (1-180 minutes).
@@ -115,6 +126,7 @@ cd desktop
 npm install
 npm start                 # run in development
 npm run smoke             # headless-ish smoke test (exit code 1 on a broken window)
+npx electron . --test-profile --smoke-narration   # read-aloud test (needs the voice)
 npx electron-builder --win nsis   # build "Shelf Setup <version>.exe"
 ```
 
@@ -130,14 +142,15 @@ tour); the remaining gaps are tracked in `docs/DESKTOP-PARITY.md`.
 ```bash
 npm run typecheck   # tsc --noEmit
 npm run lint        # expo lint
-npm test            # node --test on tests/*.test.ts (92 tests)
+npm test            # node --test on tests/*.test.ts (116 tests)
 npm run check       # all three
 npx expo-doctor     # dependency/config health
 ```
 
 The tests cover the pure logic - streak and stats math, session timing,
 backup parsing/merging, dictionary sense collection, OPDS parsing, format
-detection, concurrency, HTML escaping and reader defaults - so they run in plain
+detection, concurrency, HTML escaping, read-aloud planning and timing, and
+reader defaults - so they run in plain
 Node with no emulator.
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint and tests on Ubuntu, and
@@ -175,6 +188,10 @@ src/
     blocker.ts             # bridge to the Android focus-lock module
     reminders.ts(.web)     # daily local notification
     dictionary.ts          # Wiktionary lookup + sense collection
+    narration.ts           # read-aloud core: sentences, breaths, timing, player
+    narrationPageSource.ts # generated: finds and highlights text in the page
+    voice.ts(.web)         # voice download + on-device speech
+    useNarration.ts        # read-aloud state for the reader screen
     onboarding.ts          # tour steps, version-keyed show rule
     reading.ts             # shared font-scale clamp
     theme.tsx              # light/dark palettes + preference
@@ -186,7 +203,7 @@ desktop/                   # Electron app: main process, renderer, smoke tests
 assets/                    # icons, bundled books, vendored reader engines
 docs/                      # setup, store, privacy, reader-engine and signing docs
 tests/                     # node --test suite for the pure logic
-tools/                     # icon generation script
+tools/                     # icon generation, read-aloud code sync
 ```
 
 ## Docs
@@ -198,6 +215,7 @@ tools/                     # icon generation script
 - `docs/WINDOWS-SIGNING.md` - signing the desktop installer.
 - `docs/DESKTOP-PARITY.md` - feature parity between the mobile and desktop apps
   (and the rule that keeps them from drifting).
+- `docs/READ-ALOUD.md` - the voice, its licence, and how highlighting works.
 - `docs/READER-ENGINES.md` / `docs/READER-PORT.md` - vendored reader engines and
   the mobile/desktop port checklist.
 

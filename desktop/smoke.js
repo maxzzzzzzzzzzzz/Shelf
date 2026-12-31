@@ -240,6 +240,135 @@ function attachSmokeRuns(context) {
     });
   }
 
+  // Needs the voice pack in the test profile (dist/test-profile/voice), so it
+  // is run by hand rather than in CI.
+  if (process.argv.includes('--smoke-narration')) {
+    mainWindow.webContents.setAudioMuted(true);
+    mainWindow.webContents.on('did-finish-load', async () => {
+      const result = {};
+      const run = (code) => mainWindow.webContents.executeJavaScript(`(async () => { ${code} })()`);
+      const shot = async (name) =>
+        fs.writeFileSync(
+          path.join(app.getPath('userData'), `narration-${name}.png`),
+          (await mainWindow.webContents.capturePage()).toPNG()
+        );
+      try {
+        const booksDir = dataPath('books');
+        fs.mkdirSync(booksDir, { recursive: true });
+        const paragraph = 'The rain had stopped before dawn. "Are you awake?" she asked, and he nodded. ';
+        fs.writeFileSync(
+          path.join(booksDir, 'test-txt.txt'),
+          `CHAPTER ONE\n\n${Array.from({ length: 40 }, () => paragraph.repeat(3)).join('\n\n')}`
+        );
+        fs.copyFileSync(
+          path.join(__dirname, 'test-fixtures', 'dummy.pdf'),
+          path.join(booksDir, 'test-pdf.pdf')
+        );
+        writeJson('imported.json', [
+          { id: 'test-txt', title: 'Test Note', author: 'Imported', format: 'txt' },
+          { id: 'test-pdf', title: 'Test PDF', author: 'Imported', format: 'pdf' },
+        ]);
+        await run(`
+          await new Promise((r) => setTimeout(r, 1200));
+          finishTour();
+          catalog = await api.catalog();
+          window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          window.until = async (test, ms) => {
+            const end = Date.now() + ms;
+            while (Date.now() < end) { if (test()) return true; await sleep(50); }
+            return false;
+          };
+          // Records every spoken word next to the word actually painted.
+          window.spy = (paintedWord) => {
+            window.marks = [];
+            const original = narration.source.mark;
+            narration.source.mark = (mark) => {
+              original(mark);
+              if (mark) marks.push({ ...mark, t: Date.now(), painted: paintedWord ? paintedWord() : null });
+            };
+          };
+          window.playing = () => narration.narrator.state.status;`);
+
+        result.epub = await run(`
+          await openBook('yellow-wallpaper', 0);
+          await until(() => narration.narrator, 8000);
+          await sleep(800);
+          const painted = () => {
+            for (const c of rendition.getContents()) {
+              const h = c.window.CSS.highlights.get('shelf-word');
+              if (h) return [...h][0].toString();
+            }
+            return null;
+          };
+          spy(painted);
+          const began = Date.now();
+          $('listenBtn').click();
+          const out = { started: await until(() => marks.length > 0, 20000), firstWordMs: Date.now() - began };
+          await sleep(6000);
+          out.words = marks.map((m) => m.painted).join(' ');
+          return out;`);
+        await shot('epub');
+        result.controls = await run(`
+          const out = {};
+          $('narrationPlay').click();
+          await sleep(300);
+          const frozen = marks.length;
+          await sleep(1200);
+          out.pauseHolds = playing() === 'paused' && marks.length === frozen;
+          $('narrationPlay').click();
+          out.resumes = await until(() => marks.length > frozen, 3000);
+          const sentence = marks.at(-1).start;
+          $('narrationForward').click();
+          out.skips = await until(() => marks.at(-1).start > sentence, 8000);
+          const cfi = rendition.location.start.cfi;
+          out.pageBefore = cfi;
+          const at = marks.length;
+          turnPage('next');
+          await sleep(900);
+          out.turnedTo = rendition.location.start.cfi;
+          await until(() => marks.length > at && marks.at(-1).start !== marks[at - 1].start, 8000);
+          await sleep(1500);
+          out.staysOnNewPage = rendition.location.start.cfi === out.turnedTo;
+          out.readsNewPage = marks.at(-1).painted;
+          // Skip well past this page: the book has to follow the voice.
+          const page = rendition.location.start.cfi;
+          const spoken = marks.length;
+          narration.narrator.skip(30);
+          await until(() => marks.length > spoken + 2, 12000);
+          await sleep(1000);
+          out.followsPage = rendition.location.start.cfi !== page && playing() !== 'idle';
+          $('narrationClose').click();
+          await sleep(200);
+          out.clears = painted === undefined || !rendition.getContents().some((c) => c.window.CSS.highlights.has('shelf-word'));
+          return out;`.replace('painted === undefined || ', ''));
+        result.txt = await run(`
+          closeBook();
+          await openBook('test-txt', 0);
+          const root = document.querySelector('.textDoc');
+          root.scrollTop = root.scrollHeight / 2;
+          await sleep(200);
+          spy(() => [...CSS.highlights.get('shelf-word')][0].toString());
+          $('listenBtn').click();
+          await until(() => marks.length > 9, 15000);
+          return { offset: marks[0].start, words: marks.map((m) => m.painted).join(' ') };`);
+        await shot('txt');
+        result.pdf = await run(`
+          closeBook();
+          await openBook('test-pdf', 0);
+          await sleep(1800);
+          spy();
+          $('listenBtn').click();
+          await until(() => marks.length > 1, 12000);
+          return { marks: marks.length, status: playing(), error: narration.narrator.state.error };`);
+        await shot('pdf');
+      } catch (error) {
+        result.error = String(error.stack ?? error);
+      }
+      writeResult(app, result);
+      app.exit(0);
+    });
+  }
+
   if (process.argv.includes('--smoke')) {
     mainWindow.webContents.on('did-finish-load', async () => {
       let failed = false;

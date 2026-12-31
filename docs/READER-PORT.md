@@ -29,6 +29,7 @@ checklist should be updated to say why not.
 | Dictionary lookup | `src/lib/dictionary.ts`, used by native + web readers | `dict:lookup` IPC in `desktop/main.js` |
 | Reader state storage | AsyncStorage (`shelf:reader:<id>`) | JSON files in `%APPDATA%\\Shelf` |
 | Page-flip animation | yes | yes |
+| Read aloud | `narration.ts` + `useNarration.ts` | same core, `renderer/narration.js` |
 | PDF | pdf.js in WebView (`pdfHtml.ts`) | PDF frame |
 | TXT/Markdown | `TextReader.tsx` | renderer text view |
 | Accessibility labels | nav arrows, panel buttons, app chrome | app chrome (partial) |

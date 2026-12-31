@@ -37,9 +37,28 @@
           <span id="readerTitle" class="readerTitle"></span>
           <button id="tocBtn" class="btn ghost" title="Contents">☰</button>
           <button id="docFindBtn" class="btn ghost hidden" title="Find in document">⌕</button>
+          <button id="listenBtn" class="btn ghost hidden" title="Read aloud">Listen</button>
           <button id="fontDown" class="btn ghost">A−</button>
           <button id="fontUp" class="btn ghost">A+</button>
           <span id="sessionClock" class="sessionClock hidden"></span>
+        </div>
+        <div id="narrationBar" class="narrationBar hidden" role="region" aria-label="Read aloud">
+          <div id="narrationSetup" class="narrationRow">
+            <span id="narrationSetupText" class="narrationText"></span>
+            <progress id="narrationProgress" class="hidden" max="1" value="0" aria-label="Voice download"></progress>
+            <button id="narrationLicense" class="btn ghost smallBtn">Voice licence</button>
+            <button id="narrationDownload" class="btn primary smallBtn">Download voice</button>
+            <button id="narrationCancel" class="btn smallBtn hidden">Cancel</button>
+          </div>
+          <div id="narrationPlayer" class="narrationRow">
+            <button id="narrationBack" class="btn ghost smallBtn" aria-label="Previous sentence">⏮</button>
+            <button id="narrationPlay" class="btn primary narrationPlay" aria-label="Read aloud">▶</button>
+            <button id="narrationForward" class="btn ghost smallBtn" aria-label="Next sentence">⏭</button>
+            <span id="narrationStatus" class="narrationText" role="status"></span>
+            <label class="narrationField">AI voice <select id="narrationVoice"></select></label>
+            <label class="narrationField">Speed <select id="narrationRate"></select></label>
+          </div>
+          <button id="narrationClose" class="btn ghost smallBtn" aria-label="Close read aloud">✕</button>
         </div>
         <div id="readerWrap">
           <button id="prevPage" class="pageBtn prev" aria-label="Previous page">‹</button>
@@ -166,6 +185,10 @@
       </div>
       <p class="muted">Backs up your shelf, stats, collections and settings (not the book files).</p>
 
+      <h2>Read-aloud voice</h2>
+      <p class="muted">The voice pack takes about 400 MB on this PC. Listen downloads it again when needed.</p>
+      <button id="removeVoiceBtn" class="btn">Delete voice pack</button>
+
       <h2>Updates</h2>
       <input id="updateUrlField" type="text" placeholder="Update feed URL - JSON: {version, url, notes}" />
       <div class="versionRow">
@@ -283,7 +306,10 @@
 
     <script src="../assets/jszip.min.js"></script>
     <script src="../assets/epub.min.js"></script>
+    <script src="../narration/core.js"></script>
+    <script src="narrationPage.js"></script>
     <script src="pdfView.js"></script>
+    <script src="narration.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

@@ -1,5 +1,5 @@
 import { File } from 'expo-file-system';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -12,18 +12,70 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 
+import { blocksFromPlainText, type Mark, type NarrationSource } from '@/lib/narration';
 import { excerptAround, findMatches } from '@/lib/search';
+import { TextLayout, splitSegments, type TextSegment } from '@/lib/textSegments';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
+import { NARRATION_WORD, type NarrationHost } from '@/lib/useNarration';
 
 type Props = {
   fileUri: string;
   fontScale: number;
   initialPercent?: number | null;
   onLocation?: (location: ReaderLocation) => void;
+  narration?: NarrationHost;
 };
 
-export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: Props) {
+const HANDS_OFF_MS = 4000;
+
+type SegmentProps = {
+  segment: TextSegment;
+  index: number;
+  fontSize: number;
+  mark: Mark | null;
+  styles: ReturnType<typeof makeStyles>;
+  layout: TextLayout;
+};
+
+/** One piece of the book. Only the piece being read aloud redraws. */
+const Segment = memo(function Segment({
+  segment,
+  index,
+  fontSize,
+  mark,
+  styles,
+  layout,
+}: SegmentProps) {
+  const { start, text } = segment;
+  const cut = (from: number, to: number) =>
+    text.slice(Math.max(0, from - start), Math.max(0, to - start));
+  return (
+    <Text
+      style={[styles.text, { fontSize, lineHeight: (fontSize * 27) / 17 }]}
+      onLayout={({ nativeEvent }) =>
+        layout.setBox(index, nativeEvent.layout.y, nativeEvent.layout.height)
+      }
+      onTextLayout={(event) => layout.setLines(index, event.nativeEvent.lines)}
+    >
+      {mark ? (
+        <>
+          {cut(start, mark.start)}
+          <Text style={styles.sentence}>
+            {cut(mark.start, mark.wordStart)}
+            <Text style={styles.word}>{cut(mark.wordStart, mark.wordEnd)}</Text>
+            {cut(mark.wordEnd, mark.end)}
+          </Text>
+          {cut(mark.end, start + text.length)}
+        </>
+      ) : (
+        text
+      )}
+    </Text>
+  );
+});
+
+export function TextReader({ fileUri, fontScale, initialPercent, onLocation, narration }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [content, setContent] = useState<string | null>(null);
@@ -39,8 +91,11 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
   const viewportHeight = useRef(0);
   const restored = useRef(false);
   const initialPercentRef = useRef(initialPercent ?? 0);
-  const lineOffsets = useRef<number[]>([]);
-  const linePositions = useRef<{ y: number }[]>([]);
+  const scrollY = useRef(0);
+  const draggedAt = useRef(0);
+  const [mark, setMark] = useState<Mark | null>(null);
+  const segments = useMemo(() => splitSegments(content ?? ''), [content]);
+  const layout = useMemo(() => new TextLayout(segments), [segments]);
 
   useEffect(() => {
     onLocationRef.current = onLocation;
@@ -87,43 +142,31 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
     scrollRef.current?.scrollTo({ y: offsetForCharacter(list[cursor]), animated: true });
   };
 
-  // The text layout gives every rendered line: map character offsets to lines
-  // once, then a match can be scrolled to its actual line instead of a guess.
-  const captureLines = (lines: { text?: string; y: number }[]) => {
-    const source = content ?? '';
-    const offsets: number[] = [];
-    const positions: { y: number }[] = [];
-    let cursor = 0;
-    for (const line of lines) {
-      offsets.push(cursor);
-      positions.push({ y: line.y });
-      const text = (line.text ?? '').trimEnd();
-      if (!text) continue;
-      const found = source.indexOf(text, cursor);
-      cursor = found >= 0 ? found + text.length : cursor + (line.text ?? '').length;
-    }
-    lineOffsets.current = offsets;
-    linePositions.current = positions;
-  };
+  // Leave a little context above.
+  const offsetForCharacter = (charIndex: number) => Math.max(0, layout.topOf(charIndex) - 40);
 
-  const offsetForCharacter = (charIndex: number): number => {
-    const offsets = lineOffsets.current;
-    const positions = linePositions.current;
-    if (offsets.length === 0 || positions.length === 0) {
-      // No line layout (e.g. web): fall back to a proportional estimate.
-      const total = (content ?? '').length;
-      return total ? (charIndex / total) * maxScroll() : 0;
-    }
-    let low = 0;
-    let high = offsets.length - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (offsets[mid] <= charIndex) low = mid;
-      else high = mid - 1;
-    }
-    // 22 is the content padding above the text; leave a little context above.
-    return Math.max(0, 22 + positions[low].y - 40);
-  };
+  useEffect(() => {
+    if (!narration || content === null) return;
+    const source: NarrationSource = {
+      quiet: true,
+      load: async (where) =>
+        where === 'next'
+          ? null
+          : { key: 'text', from: layout.characterAt(scrollY.current), blocks: blocksFromPlainText(content) },
+      mark(next) {
+        setMark(next);
+        if (!next || Date.now() - draggedAt.current < HANDS_OFF_MS) return;
+        const top = layout.topOf(next.wordStart);
+        const view = viewportHeight.current;
+        if (top < scrollY.current || top > scrollY.current + view * 0.75) {
+          const target = Math.max(0, top - view * 0.25);
+          scrollY.current = target;
+          scrollRef.current?.scrollTo({ y: target, animated: true });
+        }
+      },
+    };
+    return narration.attach(source);
+  }, [narration, content, layout]);
 
   const runSearch = (value: string) => {
     setSearchText(value);
@@ -156,7 +199,9 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
     );
   }
 
-  const scale = fontScale / 100;
+  const fontSize = (17 * fontScale) / 100;
+  const markFor = ({ start, text }: TextSegment) =>
+    mark && mark.start < start + text.length && mark.end > start ? mark : null;
 
   return (
     <View style={styles.container}>
@@ -234,7 +279,16 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
       style={styles.scroll}
       contentContainerStyle={styles.content}
       scrollEventThrottle={250}
-      onScroll={(event) => reportLocation(event.nativeEvent.contentOffset.y)}
+      onScroll={(event) => {
+        scrollY.current = event.nativeEvent.contentOffset.y;
+        reportLocation(scrollY.current);
+      }}
+      onScrollBeginDrag={() => {
+        draggedAt.current = Date.now();
+      }}
+      onScrollEndDrag={() => {
+        draggedAt.current = Date.now();
+      }}
       onContentSizeChange={(_, height) => {
         contentHeight.current = height;
         maybeRestore();
@@ -244,12 +298,17 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
         maybeRestore();
       }}
     >
-      <Text
-        style={[styles.text, { fontSize: 17 * scale, lineHeight: 27 * scale }]}
-        onTextLayout={(event) => captureLines(event.nativeEvent.lines)}
-      >
-        {content}
-      </Text>
+      {segments.map((segment, index) => (
+        <Segment
+          key={segment.start}
+          segment={segment}
+          index={index}
+          fontSize={fontSize}
+          mark={markFor(segment)}
+          styles={styles}
+          layout={layout}
+        />
+      ))}
       </ScrollView>
     </View>
   );
@@ -264,6 +323,8 @@ const makeStyles = (colors: Palette) =>
       color: colors.ink,
       fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     },
+    sentence: { backgroundColor: colors.accentSoft },
+    word: { backgroundColor: NARRATION_WORD.background, color: NARRATION_WORD.text },
     center: {
       flex: 1,
       alignItems: 'center',

@@ -19,6 +19,11 @@ export const TOUR_STEPS: TourStep[] = [
     body: 'With the lock on, distracting apps are shut while a session runs. On Android enable the Shelf focus lock once; on iPhone use Guided Access.',
   },
   {
+    kicker: 'LISTEN',
+    title: 'Let Shelf read to you',
+    body: 'Tap Listen in any book for a natural voice that breathes and pauses, with each word highlighted as it is spoken. The voice downloads once and works offline.',
+  },
+  {
     kicker: 'NOTES',
     title: 'Keep what matters',
     body: 'Highlight a passage or save a word while reading - everything you keep is gathered in the Notes tab, ready to revisit or remove.',

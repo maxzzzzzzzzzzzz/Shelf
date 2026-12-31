@@ -43,3 +43,10 @@ test('escapes the initial location as well', () => {
   const html = buildHtml('jszip', 'epub', 'AAAA', '</script><script>alert(2)</script>', emptyBookState, colors);
   assert.ok(!html.includes('</script><script>alert(2)'));
 });
+
+test('can be read aloud, in the colours of the theme', () => {
+  const html = buildHtml('jszip', 'epub', 'AAAA', null, emptyBookState, colors);
+  assert.ok(html.includes('ShelfNarration.epubSource'));
+  assert.ok(html.includes(`sentence: '${colors.accentSoft}'`));
+  assert.ok(!html.includes('__NARRATION_JS__'));
+});

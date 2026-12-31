@@ -1,3 +1,4 @@
+import { NARRATION_PAGE_SOURCE } from './narrationPageSource.ts';
 import type { Palette } from './theme';
 
 export type ReaderBookState = {
@@ -125,6 +126,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 </style>
 <script>__JSZIP_JS__</script>
 <script>__EPUB_JS__</script>
+<script>__NARRATION_JS__</script>
 </head>
 <body>
 <div id="viewer"></div>
@@ -219,6 +221,16 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     if (data.type === 'fontSize') window.__setFontSize(data.value);
     if (data.type === 'dictionary') window.__dictionary(data.requestId, data.result);
   });
+
+  // Read aloud: the app asks for text and says what to highlight.
+  var narration = ShelfNarration.epubSource({
+    book: book,
+    rendition: rendition,
+    colors: { sentence: '__ACCENT_SOFT__', word: '#e9b768', wordText: '#2b2118' },
+    onMoved: function () { post({ type: 'narration:moved' }); }
+  });
+  window.__narrate = ShelfNarration.serve(narration, post);
+  rendition.on('relocated', narration.relocated);
 
   function lookup(word) {
     return new Promise(function (resolve) {
@@ -836,6 +848,7 @@ export function buildHtml(
 ): string {
   return HTML_TEMPLATE.replace('__JSZIP_JS__', () => jszipSource)
     .replace('__EPUB_JS__', () => epubJsSource)
+    .replace('__NARRATION_JS__', () => NARRATION_PAGE_SOURCE)
     .replace('__BOOK_B64_JSON_PLACEHOLDER__', () => jsonForScript(bookBase64))
     .replace('__INITIAL_STATE__', () => jsonForScript(bookState))
     .replace('__INITIAL__', () => jsonForScript(initialLocation))

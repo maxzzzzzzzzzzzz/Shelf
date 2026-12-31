@@ -17,7 +17,16 @@
         {
           "enableRemoteNotifications": false
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      "onnxruntime-react-native"
     ],
     "ios": {
       "supportsTablet": true,

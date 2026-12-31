@@ -651,9 +651,13 @@ async function openBook(id, focusMinutes) {
           .spine
           .then(() => findFirstTextHref(book))
           .then((href) => rendition.display(href || undefined));
+  const opened = rendition;
   Promise.resolve(afterDisplay)
     .catch(() => {})
     .then(() => {
+      // The book may have been closed while its first page was loading.
+      if (rendition !== opened) return;
+      attachEpubNarration(book, rendition);
       book.ready.then(() => book.locations.generate(1024)).catch(() => {});
     });
 
@@ -677,12 +681,13 @@ async function openDocument(item, payload) {
   $('docFindCount').textContent = '';
 
   if (payload.format === 'pdf') {
-    const { engine, worker } = await api.getPdfAssets();
+    const { engine, worker, narration: pageScript } = await api.getPdfAssets();
     const saved = progressFor(item.id);
     const frame = document.createElement('iframe');
     frame.className = 'pdfFrame';
-    frame.srcdoc = buildPdfDocument(engine, worker, payload.base64, saved?.percent ?? 0);
+    frame.srcdoc = buildPdfDocument(engine, worker, payload.base64, saved?.percent ?? 0, pageScript);
     host.appendChild(frame);
+    attachPdfNarration(frame);
   } else {
     $('docFindBtn').classList.remove('hidden');
     const bytes = Uint8Array.from(atob(payload.base64), (c) => c.charCodeAt(0));
@@ -703,6 +708,7 @@ async function openDocument(item, payload) {
     doc.addEventListener('scroll', () => {
       reportDocumentLocation(Math.min(1, doc.scrollTop / maxScroll()));
     });
+    attachTextNarration(doc);
   }
 }
 
@@ -779,6 +785,7 @@ function showReaderControls() {
 }
 
 function closeBook() {
+  detachNarration();
   try {
     book?.destroy();
   } catch {}
@@ -1969,6 +1976,11 @@ const TOUR_STEPS = [
     body: 'With the lock on, distracting apps are force-closed while a session runs. Strict mode closes everything except Shelf.',
   },
   {
+    kicker: 'LISTEN',
+    title: 'Let Shelf read to you',
+    body: 'Tap Listen in any book for a natural voice that breathes and pauses, with each word highlighted as it is spoken. The voice downloads once and works offline.',
+  },
+  {
     kicker: 'NOTES',
     title: 'Keep what matters',
     body: 'Highlight a passage or save a word while reading - everything you keep is gathered in the Notes tab.',
@@ -2009,6 +2021,7 @@ function finishTour() {
 }
 
 function bindEvents() {
+  bindNarration();
   $('backBtn').addEventListener('click', closeBook);
   $('prevPage').addEventListener('click', () => turnPage('prev'));
   $('nextPage').addEventListener('click', () => turnPage('next'));

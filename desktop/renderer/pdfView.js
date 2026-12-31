@@ -4,7 +4,7 @@
  * renderer can track progress and session speed, and the text layer powers
  * an in-document search.
  */
-function buildPdfDocument(pdfJsSource, workerSource, bookBase64, initialPercent) {
+function buildPdfDocument(pdfJsSource, workerSource, bookBase64, initialPercent, narrationSource) {
   const workerJson = JSON.stringify(workerSource).replace(/</g, '\\u003c');
   const bookJson = JSON.stringify(bookBase64);
   const initial = Math.min(1, Math.max(0, Number(initialPercent) || 0));
@@ -31,6 +31,7 @@ function buildPdfDocument(pdfJsSource, workerSource, bookBase64, initialPercent)
   .searchResult .resultPage { color: #e0a458; font-weight: 700; font-size: 11px; margin-bottom: 3px; }
 </style>
 <script>${pdfJsSource}</script>
+<script>${narrationSource}</script>
 </head>
 <body>
 <div id="pages"></div>
@@ -245,6 +246,21 @@ function buildPdfDocument(pdfJsSource, workerSource, bookBase64, initialPercent)
       }
       next();
     }
+
+    // ----------------------------------------------------------- read aloud
+    var narrate = ShelfNarration.serve(
+      ShelfNarration.pdfSource({
+        pdf: function () { return pdf; },
+        pageElement: function (n) { return entries[n] && entries[n].el; },
+        width: function () { return width; },
+        transform: pdfjsLib.Util.transform,
+        colors: { sentence: '#f8e6b8', word: '#f0b44c' }
+      }),
+      post
+    );
+    window.addEventListener('message', function (event) {
+      try { narrate(JSON.parse(event.data)); } catch (e) {}
+    });
 
     // --------------------------------------------------------------- search
     var searchToggle = document.getElementById('searchToggle');

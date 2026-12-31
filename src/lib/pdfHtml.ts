@@ -1,3 +1,5 @@
+import { NARRATION_PAGE_SOURCE } from './narrationPageSource.ts';
+
 /**
  * The PDF reader document.
  *
@@ -51,6 +53,7 @@ const TEMPLATE = `<!DOCTYPE html>
   .searchResult .resultPage { color: #e0a458; font-weight: 700; font-size: 11px; margin-bottom: 3px; }
 </style>
 <script>__PDFJS__</script>
+<script>__NARRATION_JS__</script>
 </head>
 <body>
 <div id="pages"></div>
@@ -141,6 +144,18 @@ const TEMPLATE = `<!DOCTYPE html>
       }
       next();
     }
+
+    // Read aloud: the app asks for text and says what to highlight.
+    window.__narrate = ShelfNarration.serve(
+      ShelfNarration.pdfSource({
+        pdf: function () { return pdf; },
+        pageElement: function (n) { return entries[n] && entries[n].el; },
+        width: function () { return width; },
+        transform: pdfjsLib.Util.transform,
+        colors: { sentence: '#f8e6b8', word: '#f0b44c' }
+      }),
+      post
+    );
 
     // ---------------------------------------------------------------- search
     var searchToggle = document.getElementById('searchToggle');
@@ -414,6 +429,7 @@ export function buildPdfHtml(
   initialPercent = 0
 ): string {
   return TEMPLATE.replace('__PDFJS__', () => pdfJsSource)
+    .replace('__NARRATION_JS__', () => NARRATION_PAGE_SOURCE)
     .replace('__WORKER_JSON__', () => jsonForScript(workerSource))
     .replace('__BOOK_B64_JSON__', () => jsonForScript(bookBase64))
     .replace('__INITIAL_PERCENT__', () => String(Math.min(1, Math.max(0, initialPercent))));

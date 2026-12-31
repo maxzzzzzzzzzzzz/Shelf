@@ -41,6 +41,7 @@ why not.**
 | Rename / delete imported books | ✅ | ✅ |
 | EPUB reader | ✅ | ✅ |
 | PDF and TXT readers | ✅ | ✅ |
+| Read aloud with word highlighting | ⚠️ built, not yet run on a phone; no web | ✅ |
 | Font size controls | ✅ | ✅ |
 | In-book search | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
 | Position tracking / resume | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
@@ -74,6 +75,8 @@ These are gaps that need real work, not a small port:
 3. **Different implementations of the same reader**: the two apps share the
    epub.js and pdf.js engines but not the wrapper code. A fix in one wrapper
    (e.g. page-turn serialization) has to be mirrored by hand in the other.
+   Read aloud is the exception: its logic is written once and copied by
+   `npm run sync:narration` (see `READ-ALOUD.md`).
 
 ## Shared backup format
 

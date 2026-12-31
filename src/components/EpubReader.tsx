@@ -5,10 +5,12 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
 import { lookupWord } from '@/lib/dictionary';
-import { buildHtml, emptyBookState, type ReaderBookState } from '@/lib/readerHtml';
+import { createRemoteSource, type Passage, type RemoteSource } from '@/lib/narration';
+import { buildHtml, emptyBookState, jsonForScript, type ReaderBookState } from '@/lib/readerHtml';
 import { loadReaderState, saveReaderState } from '@/lib/readerState';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
+import type { NarrationHost } from '@/lib/useNarration';
 
 type Props = {
   bookId: string;
@@ -16,9 +18,10 @@ type Props = {
   initialLocation: string | null;
   fontScale: number;
   onLocation: (location: ReaderLocation) => void;
+  narration?: NarrationHost;
 };
 
-export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLocation }: Props) {
+export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLocation, narration }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [html, setHtml] = useState<string | null>(null);
@@ -91,6 +94,23 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
     );
   }, [fontScale]);
 
+  // The page finds and highlights text; the app does the talking.
+  const remoteRef = useRef<RemoteSource | null>(null);
+  useEffect(() => {
+    const remote = createRemoteSource((message) => {
+      webviewRef.current?.injectJavaScript(
+        `window.__narrate && window.__narrate(${jsonForScript(message)}); true;`
+      );
+    }, false);
+    remoteRef.current = remote;
+    return narration?.attach(remote.source);
+  }, [narration]);
+
+  const handleCrash = () => {
+    narration?.stop();
+    setCrashed(true);
+  };
+
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data) as {
@@ -101,6 +121,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         requestId?: string;
         word?: string;
         message?: string;
+        passage?: Passage | null;
+        error?: string;
       };
       if (data.type === 'location') {
         onLocationRef.current({ cfi: data.cfi ?? '', percent: data.percent ?? 0 });
@@ -114,6 +136,10 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
             )}, ${JSON.stringify(result)}); true;`
           );
         });
+      } else if (data.type === 'narration:passage') {
+        remoteRef.current?.receive(data);
+      } else if (data.type === 'narration:moved') {
+        narration?.moved();
       } else if (data.type === 'error' && data.message) {
         setError(data.message);
       }
@@ -168,8 +194,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         source={{ html }}
         style={styles.webview}
         onMessage={handleMessage}
-        onRenderProcessGone={() => setCrashed(true)}
-        onContentProcessDidTerminate={() => setCrashed(true)}
+        onRenderProcessGone={handleCrash}
+        onContentProcessDidTerminate={handleCrash}
         scrollEnabled={false}
         domStorageEnabled
         javaScriptEnabled

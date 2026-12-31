@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { EpubReader } from '@/components/EpubReader';
+import { NarrationBar } from '@/components/NarrationBar';
 import { PdfReader } from '@/components/PdfReader';
 import { TextReader } from '@/components/TextReader';
 import {
@@ -34,6 +35,7 @@ import { storage } from '@/lib/storage';
 import { useTheme } from '@/lib/theme';
 import type { Book, ReaderLocation, SessionRecord } from '@/lib/types';
 import type { Palette } from '@/lib/theme';
+import { useNarration } from '@/lib/useNarration';
 
 function KeepAwake() {
   useKeepAwake();
@@ -95,7 +97,8 @@ export default function ReaderScreen() {
   const [blockedCount, setBlockedCount] = useState(0);
   const [lockMessage, setLockMessage] = useState('');
 
-  const bookRef = useRef<Book | null>(null);  const lastLocation = useRef<ReaderLocation | null>(null);
+  const bookRef = useRef<Book | null>(null);
+  const lastLocation = useRef<ReaderLocation | null>(null);
   const remainingRef = useRef(remaining);
   const finishedRef = useRef(false);
   const repeatRef = useRef<(() => void) | null>(null);
@@ -391,6 +394,18 @@ export default function ReaderScreen() {
     else router.back();
   }, [allowLeave, router]);
 
+  // Read aloud. The voice falls silent whenever something covers the page.
+  const { state: speech, settings: speechSettings, host, controls, attached } = useNarration();
+  const [listening, setListening] = useState(false);
+  const covered = finished || endModalVisible || (isSession && (paused || !lockedIn));
+  useEffect(() => {
+    if (covered) controls.pause();
+  }, [covered, controls]);
+  const toggleListening = () => {
+    if (listening) controls.stop();
+    setListening(!listening);
+  };
+
   const handleBack = useCallback(() => {
     router.back();
   }, [router]);
@@ -418,7 +433,7 @@ export default function ReaderScreen() {
 
   return (
     <View style={styles.container}>
-      {isSession && !finished ? <KeepAwake /> : null}
+      {(isSession && !finished) || speech.status === 'playing' ? <KeepAwake /> : null}
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
         <Pressable
           onPress={handleBack}
@@ -432,6 +447,17 @@ export default function ReaderScreen() {
         <Text style={styles.title} numberOfLines={1}>
           {book?.title ?? 'Reading'}
         </Text>
+        {attached || Platform.OS === 'web' ? (
+          <Pressable
+            onPress={toggleListening}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: listening }}
+            accessibilityLabel="Listen to this book"
+          >
+            <Text style={[styles.fontButton, listening && styles.listenActive]}>Listen</Text>
+          </Pressable>
+        ) : null}
         <View style={styles.fontControls}>
           <Pressable
             onPress={() => changeFontScale(-10)}
@@ -458,6 +484,15 @@ export default function ReaderScreen() {
         ) : null}
       </View>
 
+      {listening ? (
+        <NarrationBar
+          state={speech}
+          settings={speechSettings}
+          controls={controls}
+          onClose={toggleListening}
+        />
+      ) : null}
+
       {fileUri ? (
         (book?.format ?? 'epub') === 'pdf' ? (
           <PdfReader
@@ -465,6 +500,7 @@ export default function ReaderScreen() {
             initialPercent={initialPercent}
             onLocation={handleLocation}
             onWordCount={handleWordCount}
+            narration={host}
           />
         ) : (book?.format ?? 'epub') === 'txt' ? (
           <TextReader
@@ -472,6 +508,7 @@ export default function ReaderScreen() {
             fontScale={fontScale}
             initialPercent={initialPercent}
             onLocation={handleLocation}
+            narration={host}
           />
         ) : (
           <EpubReader
@@ -480,6 +517,7 @@ export default function ReaderScreen() {
             initialLocation={initialLocation}
             fontScale={fontScale}
             onLocation={handleLocation}
+            narration={host}
           />
         )
       ) : loadError ? (
@@ -659,6 +697,7 @@ const makeStyles = (colors: Palette) =>
   timerPaused: { color: colors.danger },
   fontControls: { flexDirection: 'row', gap: 14 },
   fontButton: { color: colors.muted, fontSize: 15, fontWeight: '700' },
+  listenActive: { color: colors.accent },
   center: {
     flex: 1,
     alignItems: 'center',
