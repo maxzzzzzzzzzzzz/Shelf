@@ -10,6 +10,15 @@ import {
 } from 'react';
 import { useColorScheme } from 'react-native';
 
+import {
+  cleanReading,
+  DEFAULT_READING,
+  readingLook,
+  type ReadingLook,
+  type ReadingStyle,
+} from './shelfCore';
+import { storage } from './storage';
+
 export type Palette = {
   bg: string;
   card: string;
@@ -21,6 +30,7 @@ export type Palette = {
   danger: string;
   success: string;
   border: string;
+  ledge: string;
   paper: string;
   ink: string;
 };
@@ -36,6 +46,7 @@ export const colors: Palette = {
   danger: '#b3402e',
   success: '#4e7a3f',
   border: '#e4dac7',
+  ledge: '#dccfb6',
   paper: '#faf6ee',
   ink: '#2b2118',
 };
@@ -51,6 +62,7 @@ export const darkColors: Palette = {
   danger: '#e06c5b',
   success: '#7fb069',
   border: '#2e2820',
+  ledge: '#3a3126',
   paper: '#14110d',
   ink: '#f2ead9',
 };
@@ -64,6 +76,12 @@ type ThemeValue = {
   colors: Palette;
   toggle: () => void;
   setPreference: (preference: ThemePreference) => void;
+  /** Type, spacing, margins and paper of the page; `colors.paper` follows it. */
+  reading: ReadingStyle;
+  look: ReadingLook;
+  changeReading: (change: Partial<ReadingStyle>) => void;
+  /** Reads the settings again, after a backup was restored. */
+  reloadReading: () => Promise<void>;
 };
 
 const THEME_KEY = 'shelf.theme';
@@ -74,6 +92,10 @@ const ThemeContext = createContext<ThemeValue>({
   colors,
   toggle: () => {},
   setPreference: () => {},
+  reading: DEFAULT_READING,
+  look: readingLook(DEFAULT_READING, false),
+  changeReading: () => {},
+  reloadReading: async () => {},
 });
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
@@ -105,16 +127,40 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setPreferenceState(next);
   }, []);
 
-  const value = useMemo(
-    () => ({
+  const [reading, setReading] = useState<ReadingStyle>(DEFAULT_READING);
+  const reloadReading = useCallback(async () => {
+    const [style, size] = await Promise.all([storage.loadReading(), storage.loadFontScale()]);
+    setReading({ ...cleanReading(style), size: cleanReading({ size }).size });
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- set once storage answers
+    reloadReading();
+  }, [reloadReading]);
+  const changeReading = useCallback(
+    (change: Partial<ReadingStyle>) => {
+      const next = cleanReading({ ...reading, ...change });
+      setReading(next);
+      storage.saveReading(next);
+      storage.saveFontScale(next.size);
+    },
+    [reading]
+  );
+
+  const value = useMemo(() => {
+    const look = readingLook(reading, mode === 'dark');
+    const palette = mode === 'dark' ? darkColors : colors;
+    return {
       mode,
       preference,
-      colors: mode === 'dark' ? darkColors : colors,
+      colors: { ...palette, paper: look.paper, ink: look.ink },
       toggle,
       setPreference,
-    }),
-    [mode, preference, toggle, setPreference]
-  );
+      reading,
+      look,
+      changeReading,
+      reloadReading,
+    };
+  }, [mode, preference, toggle, setPreference, reading, changeReading, reloadReading]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

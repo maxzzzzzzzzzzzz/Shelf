@@ -166,13 +166,7 @@ export async function speak(chunk: Chunk, passage: Passage, voice: string): Prom
     styles.set(name, style);
   }
   const audio = await synthesize(model, style, chunk.spoken, voiceLanguage(passage.lang));
-  const { samples, duration, words } = renderChunk(
-    audio,
-    chunk,
-    chunkText(passage, chunk),
-    name,
-    model.sampleRate
-  );
+  const { samples, duration, words } = renderChunk(audio, chunk, chunkText(passage, chunk), model.sampleRate);
   clipCount += 1;
   const file = new File(clipFolder(), `${clipCount}.wav`);
   await file.write(encodeWav(samples, model.sampleRate));

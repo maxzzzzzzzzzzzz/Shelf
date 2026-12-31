@@ -36,11 +36,11 @@ function buildPdfDocument(pdfJsSource, workerSource, bookBase64, initialPercent,
 <body>
 <div id="pages"></div>
 <div id="status">Opening document…</div>
-<button id="searchToggle" aria-label="Search this PDF">⌕</button>
+<button id="searchToggle" aria-label="Search this PDF">${ShelfCore.iconSvg('search')}</button>
 <div id="searchPanel" class="hidden">
   <div class="searchHeader">
     <input id="searchInput" type="search" placeholder="Search this PDF" />
-    <button id="searchClose" aria-label="Close search">✕</button>
+    <button id="searchClose" aria-label="Close search">${ShelfCore.iconSvg('close')}</button>
   </div>
   <div id="searchStatus"></div>
   <div id="searchResults"></div>

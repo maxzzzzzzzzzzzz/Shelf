@@ -3,12 +3,13 @@ import { test } from 'node:test';
 
 import {
   Narrator,
+  VoicePreview,
   blocksFromPlainText,
   chunkText,
   createRemoteSource,
   encodeText,
   encodeWav,
-  makeBreath,
+  lineParts,
   normalizeNarrationSettings,
   planChunks,
   renderChunk,
@@ -19,6 +20,8 @@ import {
   type Mark,
   type NarrationBlock,
   type Passage,
+  type SleepTimer,
+  type SpokenText,
 } from '../src/lib/narration.ts';
 
 const sentences = (text: string) => splitSentences(text).map((s) => text.slice(s.start, s.end));
@@ -52,11 +55,9 @@ test('planning from the middle skips what was read, starting at a sentence', () 
   assert.ok(text.slice(first.start).startsWith('Two'));
 });
 
-test('breaths come now and then, never on every chunk', () => {
+test('every chunk is followed by a pause', () => {
   const text = 'The rain had stopped before dawn, and the street was quiet again at last. '.repeat(20);
   const chunks = planChunks(blocksFromPlainText(text));
-  const breaths = chunks.filter((chunk) => chunk.breath).length;
-  assert.ok(breaths > 0 && breaths < chunks.length, `${breaths} of ${chunks.length}`);
   assert.ok(chunks.every((chunk) => chunk.pause > 0));
 });
 
@@ -84,25 +85,16 @@ test('word times rise, stay inside the speech and wait at real silences', () => 
   assert.ok(times[1].at / total > 0.5, JSON.stringify(times));
 });
 
-test('a rendered chunk is speech plus its pause, with a breath in front', () => {
+test('a rendered chunk is speech plus its pause, with nothing in front', () => {
   const rate = 44100;
   const text = 'The quiet house slept.';
   const [planned] = planChunks(blocksFromPlainText(text));
   const audio = Float32Array.from({ length: rate }, (_, i) => 0.3 * Math.sin(i / 20));
-  const plain = renderChunk(audio, { ...planned, breath: false }, text, 'F5', rate, () => 0.5);
-  const breathing = renderChunk(audio, { ...planned, breath: true }, text, 'F5', rate, () => 0.5);
-  assert.ok(breathing.duration > plain.duration + 0.25);
-  assert.ok(breathing.words[0].at > plain.words[0].at + 0.25);
+  const plain = renderChunk(audio, planned, text, rate);
+  assert.ok(plain.words[0].at < 0.1);
   assert.equal(plain.words.length, 4);
   assert.ok(plain.duration >= planned.pause + 0.9);
-  assert.ok(breathing.samples.every(Number.isFinite));
-});
-
-test('breaths are quiet and never the same twice', () => {
-  const a = makeBreath('F5', 0.4, 0.05, 44100);
-  const b = makeBreath('F5', 0.4, 0.05, 44100);
-  assert.ok(a.some((value, i) => value !== b[i]));
-  assert.ok(a.every((value) => Math.abs(value) < 0.5));
+  assert.ok(plain.samples.every(Number.isFinite));
 });
 
 test('writes a valid WAV header', () => {
@@ -125,11 +117,14 @@ test('damaged settings fall back to defaults', () => {
 
 const block = (text: string): NarrationBlock[] => [{ start: 0, text }];
 
-function setup(passages: Passage[], options: { fail?: boolean } = {}) {
+function setup(passages: Passage[], options: { fail?: boolean; seconds?: number } = {}) {
   const spoken: string[] = [];
   const marks: (Mark | null)[] = [];
   const released: string[] = [];
   const states: string[] = [];
+  const texts: (SpokenText | null)[] = [];
+  const sleeps: (SleepTimer | null)[] = [];
+  const volumes: number[] = [];
   let finish: (() => void) | null = null;
   let error: string | null = null;
   const narrator = new Narrator({
@@ -151,6 +146,7 @@ function setup(passages: Passage[], options: { fail?: boolean } = {}) {
       pause() {},
       resume() {},
       setRate() {},
+      setVolume: (volume) => volumes.push(volume),
       stop: () => finish?.(),
     },
     makeClip: async (chunk, passage): Promise<Clip> => {
@@ -158,7 +154,7 @@ function setup(passages: Passage[], options: { fail?: boolean } = {}) {
       const uri = chunkText(passage, chunk);
       return {
         uri,
-        duration: 1,
+        duration: options.seconds ?? 1,
         words: chunk.words.map((word) => ({ ...word, at: 0, until: 1 })),
         release: () => released.push(uri),
       };
@@ -167,13 +163,15 @@ function setup(passages: Passage[], options: { fail?: boolean } = {}) {
       states.push(state.status);
       error = state.error;
     },
+    onText: (text) => texts.push(text),
+    onSleep: (timer) => sleeps.push(timer),
   });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
   const next = async () => {
     finish?.();
     await settle();
   };
-  return { narrator, spoken, marks, released, states, settle, next, error: () => error };
+  return { narrator, spoken, marks, released, states, texts, sleeps, volumes, settle, next, error: () => error };
 }
 
 test('reads passage after passage, marks words and stops at the end', async () => {
@@ -227,4 +225,106 @@ test('the remote source pairs answers with requests', async () => {
   const failing = remote.source.load('next', '3');
   remote.receive({ type: 'narration:passage', requestId: sent[1].requestId, error: 'closed' });
   await assert.rejects(failing, /closed/);
+});
+
+test('tells which line and word is spoken, with the lines around it', async () => {
+  const text = 'The first sentence is long enough to stand alone here.\nThe second   sentence is long enough to stand alone too.';
+  const t = setup([{ key: 'a', from: 0, blocks: block(text) }]);
+  t.narrator.start();
+  await t.settle();
+  await t.next();
+  const spoken = t.texts.at(-1);
+  assert.ok(spoken);
+  assert.equal(spoken.lines.length, 2);
+  assert.equal(spoken.current, 1);
+  const [before, word, after] = lineParts(spoken.lines[1], spoken.wordStart, spoken.wordEnd);
+  assert.equal(before + word + after, 'The second sentence is long enough to stand alone too.');
+  assert.match(word, /^too/);
+  t.narrator.stop();
+  assert.equal(t.texts.at(-1), null);
+});
+
+const longText = 'This sentence is just long enough to be read alone. '.repeat(8).trim();
+
+test('the sleep timer fades, waits for the sentence to end, and can be resumed', async () => {
+  const t = setup([{ key: 'a', from: 0, blocks: block(longText) }], { seconds: 25 });
+  t.narrator.setRate(1);
+  t.narrator.start();
+  t.narrator.setSleep(1);
+  assert.deepEqual(t.sleeps.at(-1), { choice: 1, left: 1 });
+  await t.settle();
+  await t.next();
+  assert.equal(t.narrator.state.status, 'playing');
+  await t.next();
+  assert.ok(Math.min(...t.volumes) < 1);
+  await t.next();
+  assert.equal(t.spoken.length, 3);
+  assert.equal(t.narrator.state.status, 'paused');
+  assert.equal(t.sleeps.at(-1), null);
+  assert.equal(t.volumes.at(-1), 1);
+  t.narrator.resume();
+  await t.settle();
+  assert.equal(t.spoken.length, 4);
+  assert.equal(t.narrator.state.status, 'playing');
+});
+
+test('sleeping at the end of the chapter stops before the next one', async () => {
+  const t = setup([
+    { key: 'a', from: 0, blocks: block('First chapter.') },
+    { key: 'b', from: 0, blocks: block('Second chapter.') },
+  ]);
+  t.narrator.start();
+  t.narrator.setSleep('chapter');
+  await t.settle();
+  await t.next();
+  assert.deepEqual(t.spoken, ['First chapter.']);
+  assert.equal(t.narrator.state.status, 'paused');
+  t.narrator.skip(-1);
+  await t.settle();
+  assert.equal(t.spoken.at(-1), 'First chapter.');
+});
+
+test('a voice preview plays, and a second one replaces it', async () => {
+  let finish: (() => void) | null = null;
+  const heard: string[] = [];
+  const changes: (string | null)[] = [];
+  let released = 0;
+  const preview = new VoicePreview({
+    output: {
+      play: () => new Promise((resolve) => { finish = resolve; }),
+      pause() {}, resume() {}, setRate() {}, setVolume() {},
+      stop: () => finish?.(),
+    },
+    makeClip: async (chunk, _passage, voice) => {
+      heard.push(`${voice}: ${chunk.spoken}`);
+      return { uri: '', duration: 1, words: [], release: () => { released += 1; } };
+    },
+    onChange: (voice) => changes.push(voice),
+  });
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  preview.play('F5');
+  await settle();
+  preview.play('M5');
+  await settle();
+  assert.equal(preview.voice, 'M5');
+  assert.equal(heard.length, 2);
+  assert.match(heard[1], /Edmund/);
+  finish!();
+  await settle();
+  assert.deepEqual(changes, ['F5', null, 'M5', null]);
+  assert.equal(released, 2);
+});
+
+test('changing the voice while paused stays quiet until resumed', async () => {
+  const t = setup([{ key: 'a', from: 0, blocks: block('Only page.') }]);
+  t.narrator.start();
+  await t.settle();
+  t.narrator.pause();
+  t.narrator.refresh();
+  await t.settle();
+  assert.equal(t.spoken.length, 1);
+  assert.equal(t.narrator.state.status, 'paused');
+  t.narrator.resume();
+  await t.settle();
+  assert.equal(t.spoken.length, 2);
 });

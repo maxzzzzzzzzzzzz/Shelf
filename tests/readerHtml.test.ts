@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { buildHtml, emptyBookState } from '../src/lib/readerHtml.ts';
+import { DEFAULT_READING, readingLook } from '../src/lib/shelfCore.ts';
+
+const look = readingLook(DEFAULT_READING, false);
 import type { Palette } from '../src/lib/theme.tsx';
 
 const colors: Palette = {
@@ -15,12 +18,13 @@ const colors: Palette = {
   danger: '#b3402e',
   success: '#4e7a3f',
   border: '#e4dac7',
+  ledge: '#dccfb6',
   paper: '#faf6ee',
   ink: '#2b2118',
 };
 
 test('builds a readable document with the given palette', () => {
-  const html = buildHtml('jszip', 'epub', 'AAAA', null, emptyBookState, colors);
+  const html = buildHtml('jszip', 'epub', 'AAAA', null, emptyBookState, colors, look);
   assert.match(html, /<!DOCTYPE html>/);
   assert.ok(html.includes('var book = ePub(decode("AAAA"));'));
   assert.ok(html.includes(colors.paper));
@@ -34,19 +38,21 @@ test('escapes user-controlled state so it cannot close the script tag', () => {
     bookmarks: [{ cfi: 'epubcfi(1)', label: '</script><script>alert(1)</script>', percent: 0.5 }],
     highlights: [],
     vocab: [],
-  }, colors);
+  }, colors, look);
   assert.ok(!html.includes('</script><script>alert(1)'));
   assert.ok(html.includes('\\u003c/script>'));
 });
 
 test('escapes the initial location as well', () => {
-  const html = buildHtml('jszip', 'epub', 'AAAA', '</script><script>alert(2)</script>', emptyBookState, colors);
+  const html = buildHtml('jszip', 'epub', 'AAAA', '</script><script>alert(2)</script>', emptyBookState, colors, look);
   assert.ok(!html.includes('</script><script>alert(2)'));
 });
 
-test('can be read aloud, in the colours of the theme', () => {
-  const html = buildHtml('jszip', 'epub', 'AAAA', null, emptyBookState, colors);
+test('can be read aloud, in the colours of the page', () => {
+  const html = buildHtml('jszip', 'epub', 'AAAA', null, emptyBookState, colors, look);
   assert.ok(html.includes('ShelfNarration.epubSource'));
-  assert.ok(html.includes(`sentence: '${colors.accentSoft}'`));
+  // The spoken sentence is lit for the paper it lies on.
+  assert.ok(html.includes('sentence: look.sentence'));
+  assert.ok(html.includes(`"sentence":"${look.sentence}"`));
   assert.ok(!html.includes('__NARRATION_JS__'));
 });

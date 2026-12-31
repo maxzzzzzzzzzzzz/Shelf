@@ -38,7 +38,7 @@ async function speak({ chunk, raw, voice, lang }) {
     styles.set(name, core.parseVoiceStyle(readJson('voice_styles', `${name}.json`), ort.Tensor));
   }
   const audio = await core.synthesize(model, styles.get(name), chunk.spoken, core.voiceLanguage(lang));
-  const { samples, duration, words } = core.renderChunk(audio, chunk, raw, name, model.sampleRate);
+  const { samples, duration, words } = core.renderChunk(audio, chunk, raw, model.sampleRate);
   return { wav: core.encodeWav(samples, model.sampleRate), duration, words };
 }
 

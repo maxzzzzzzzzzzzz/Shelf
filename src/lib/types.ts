@@ -17,9 +17,19 @@ export type Progress = {
   location: string | null;
   percent: number;
   updatedAt: number;
+  /** Words from here to the end of the chapter, when the book's contents allow it. */
+  chapterWords?: number | null;
 };
 
-export type ReaderLocation = { cfi: string; percent: number };
+export type ReaderLocation = {
+  /** False when the same page was only laid out anew. */
+  turned?: boolean;
+  /** The reader turned the page, not the voice. */
+  byHand?: boolean;
+  cfi: string;
+  percent: number;
+  chapterWords?: number | null;
+};
 
 export type ActiveSession = {
   bookId: string;

@@ -1,8 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackLabel } from '@/components/Icon';
+import { Text } from '@/components/Type';
 import { CatalogBrowser } from '@/components/CatalogBrowser';
 import {
   bookIdFromUrl,
@@ -58,7 +60,7 @@ export default function BrowseScreen() {
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <Text style={styles.back}>‹ Back</Text>
+          <BackLabel />
         </Pressable>
         <Text style={styles.heading}>Browse catalogs</Text>
       </View>
@@ -104,7 +106,6 @@ const makeStyles = (colors: Palette) =>
       marginBottom: 14,
       paddingHorizontal: 20,
     },
-    back: { color: colors.muted, fontSize: 15, fontWeight: '600' },
     heading: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
     chipsScroll: { flexGrow: 0, marginBottom: 10 },
     chips: { paddingHorizontal: 20, gap: 8 },

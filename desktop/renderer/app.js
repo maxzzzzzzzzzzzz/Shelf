@@ -24,8 +24,8 @@ let settings = { blockedApps: [], duration: 25, hasPasscode: false, updateUrl: '
 let stats = { sessions: [] };
 let book = null;
 let rendition = null;
+let pageTurner = null;
 let currentId = null;
-let fontPct = 100;
 let sessionTimer = null;
 let sessionEndsAt = null;
 let kills = 0;
@@ -116,22 +116,13 @@ function toast(message) {
 function applyTheme(theme) {
   document.body.dataset.theme = theme;
   localStorage.setItem(THEME_KEY, theme);
-  $('themeBtn').textContent = theme === 'dark' ? '☀' : '☾';
+  setIcon($('themeBtn'), theme === 'dark' ? 'sun' : 'moon');
+  applyReading();
 }
 
 // ---------------------------------------------------------------------------
 // Shelf
 // ---------------------------------------------------------------------------
-
-function renderStatsLine() {
-  const minutes = Math.round(
-    stats.sessions.reduce((sum, s) => sum + (s.endedAt - s.startedAt) / 60000, 0)
-  );
-  $('statsLine').textContent =
-    stats.sessions.length > 0
-      ? `${minutes} min read · ${stats.sessions.length} session${stats.sessions.length === 1 ? '' : 's'}`
-      : '';
-}
 
 function allTags() {
   const counts = new Map();
@@ -190,30 +181,144 @@ function todayMinutes() {
   return Math.round(seconds / 60);
 }
 
-function renderGoalCard() {
-  const card = $('goalCard');
+/** Today's reading, as a small ring in the top bar. */
+function renderGoal() {
+  const button = $('goalBtn');
   const goal = settings.goalMinutes ?? 20;
-  if (!goal) {
-    card.classList.add('hidden');
+  button.classList.toggle('hidden', !goal);
+  if (!goal) return;
+  const today = todayMinutes();
+  const met = today >= goal;
+  const dash = 50.27;
+  button.title = met ? 'Goal met for today' : `Daily goal: ${goal} minutes`;
+  button.innerHTML = `
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+      <circle cx="10" cy="10" r="8" class="goalRing"/>
+      <circle cx="10" cy="10" r="8" class="goalRing goalDone" stroke-dasharray="${dash}" stroke-dashoffset="${dash * (1 - Math.min(1, today / goal))}" transform="rotate(-90 10 10)"/>
+    </svg>${met ? `${today} min today` : `${today} of ${goal} min today`}`;
+}
+
+const coverCache = new Map(); // id -> data URL, so covers never flicker in again
+const downloading = new Map(); // id -> ratio, or null while the size is unknown
+
+/** A cover button: the picture, or the title set on cloth when there is none. */
+function coverButton(item, className) {
+  const el = document.createElement('button');
+  el.className = `cover ${className}`;
+  el.style.backgroundColor = coverColor(item.id);
+  el.innerHTML = `<span class="coverCloth"><span class="coverName">${escapeHtml(item.title)}</span><span class="coverBy">${escapeHtml(item.author)}</span></span>`;
+  const paint = (url) => {
+    const img = new Image();
+    img.className = 'coverImg';
+    img.alt = '';
+    img.src = url;
+    el.querySelector('.coverCloth').replaceWith(img);
+  };
+  if (coverCache.has(item.id)) paint(coverCache.get(item.id));
+  else {
+    api
+      .getCover(item.id)
+      .then((cover) => {
+        if (!cover?.dataUrl) return;
+        coverCache.set(item.id, cover.dataUrl);
+        if (el.isConnected) paint(cover.dataUrl);
+      })
+      .catch(() => {});
+  }
+  return el;
+}
+
+const progressById = () => Object.fromEntries(catalog.map((item) => [item.id, progressFor(item.id)]));
+
+function flightLook(item, el) {
+  return {
+    el,
+    rect: el?.getBoundingClientRect(),
+    cover: coverCache.get(item.id),
+    color: coverColor(item.id),
+    title: item.title,
+    author: item.author,
+  };
+}
+
+/** Opens a book from the cover the reader touched. */
+function openFromCover(item, el, focusMinutes = 0) {
+  if (flight.active) return;
+  flyOpen(flightLook(item, el), () => openBook(item.id, focusMinutes));
+}
+
+/** Back to the shelf: the book returns to where it stands now. */
+function leaveBook() {
+  const item = catalog.find((entry) => entry.id === currentId);
+  if (!item) {
+    closeBook();
     return;
   }
-  const today = todayMinutes();
-  const percent = Math.min(100, Math.round((today / goal) * 100));
-  card.classList.remove('hidden');
-  card.innerHTML = `
-    <div class="goalHeader"><span class="goalTitle">Today</span><span class="goalValue">${today} / ${goal} min${today >= goal ? '  ✓' : ''}</span></div>
-    <div class="goalTrack"><div class="goalFill" style="width:${percent}%"></div></div>
-    <div class="goalHint">${today >= goal ? 'Goal met for today.' : `Read ${goal - today} min today to hit your goal.`}</div>`;
-  card.onclick = () => openSettings();
+  flyClosed(flightLook(item, null), () => {
+    closeBook();
+    const view = $('shelfView').getBoundingClientRect();
+    const target = [...document.querySelectorAll('#shelfView .cover')].find((el) => {
+      const rect = el.getBoundingClientRect();
+      return el.dataset.bookId === item.id && rect.top < view.bottom - 60 && rect.bottom > view.top + 60;
+    });
+    target?.focus({ preventScroll: true });
+    return target ?? null;
+  });
+}
+
+/** The one book in hand, large, with a single thing to do. */
+function renderCurrentBook() {
+  const box = $('currentBook');
+  box.innerHTML = '';
+  const progress = progressById();
+  const readable = catalog.filter((item) => item.downloaded);
+  const id = ShelfCore.currentBookId(progress, readable.map((item) => item.id));
+  const item = id
+    ? readable.find((entry) => entry.id === id)
+    : readable.find((entry) => !ShelfCore.isFinished(progress[entry.id]));
+  box.classList.toggle('hidden', !item);
+  if (!item) return;
+
+  const cover = coverButton(item, 'currentCover');
+  cover.dataset.bookId = item.id;
+  // The Continue button beside it says the same to keyboards and screen readers.
+  cover.tabIndex = -1;
+  cover.setAttribute('aria-hidden', 'true');
+  cover.addEventListener('click', () => openFromCover(item, cover));
+  const words = Number(localStorage.getItem('shelf:words:' + item.id)) || 0;
+  const place = progress[item.id];
+  const info = document.createElement('div');
+  info.className = 'currentInfo';
+  info.innerHTML = `
+    <div class="kicker">${id ? 'Continue reading' : 'Begin with'}</div>
+    <h1 class="currentTitle">${escapeHtml(item.title)}</h1>
+    <div class="currentAuthor">${escapeHtml(item.author)}</div>
+    ${
+      id
+        ? `<div class="currentLeft">${ShelfCore.timeLeft(place, words, averageWpm())}</div>
+           <div class="progressTrack" role="progressbar" aria-label="Read so far" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(place.percent * 100)}"><div class="progressFill" style="width:${place.percent * 100}%"></div></div>`
+        : ''
+    }
+    <div class="currentActions">
+      <button class="btn primary continueBtn">${id ? 'Continue' : 'Start reading'}</button>
+      <button class="btn ghost focusBtn">Focus for ${settings.duration} min</button>
+    </div>`;
+  info.querySelector('.continueBtn').addEventListener('click', () => openFromCover(item, cover));
+  info
+    .querySelector('.focusBtn')
+    .addEventListener('click', () => openFromCover(item, cover, settings.duration));
+  box.append(cover, info);
 }
 
 function renderShelf() {
   renderTagFilter();
-  renderGoalCard();
+  renderGoal();
   const grid = $('shelfGrid');
   grid.innerHTML = '';
   const items = visibleCatalog();
   const filtering = Boolean(shelfQuery.trim() || activeTag);
+  if (filtering) $('currentBook').classList.add('hidden');
+  else renderCurrentBook();
   $('shelfEmpty').classList.toggle('hidden', items.length > 0 || !filtering);
   $('shelfEmpty').textContent = shelfQuery.trim()
     ? `No books match "${shelfQuery.trim()}".`
@@ -222,57 +327,67 @@ function renderShelf() {
   for (const item of items) {
     const progress = progressFor(item.id);
     const percent = Math.round((progress?.percent ?? 0) * 100);
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.dataset.bookId = item.id;
+    const cell = document.createElement('div');
+    cell.className = 'book';
+    cell.dataset.bookId = item.id;
 
-    const tags = (settings.tags || {})[item.id] || [];
-    const actionsBlock = item.downloaded
-      ? `<div class="progressTrack"><div class="progressFill" style="width:${percent}%"></div></div>
-         <div class="progressLabel">${percent}% read</div>
-         <div class="cardActions">
-           <button class="btn readBtn">${percent > 0 ? 'Resume' : 'Read'}</button>
-           <button class="btn focusBtn">Focus ${settings.duration}m</button>
-         </div>`
-      : `<div class="downloadRow">
-           <button class="btn downloadBtn">⬇ Download</button>
-           <span class="downloadRing hidden" style="color:var(--accent)">
-             <svg width="34" height="34" viewBox="0 0 34 34">
-               <circle cx="17" cy="17" r="14" fill="none" stroke="rgba(0,0,0,0.1)" stroke-width="4"/>
-               <circle class="ringFill" cx="17" cy="17" r="14" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="87.96" stroke-dashoffset="87.96" transform="rotate(-90 17 17)"/>
-             </svg>
-             <span class="ringLabel">0%</span>
-           </span>
-         </div>`;
-
-    card.innerHTML = `
-      <button class="btn ghost cardMenu" title="More options">⋯</button>
-      <div class="cover" style="background:${coverColor(item.id)}">
-        <img class="coverImg hidden" alt="" />
-        <span class="coverInitials">${initials(item.title)}</span>
-      </div>
-      <div class="cardInfo">
-        <div class="cardTitle" title="${escapeAttr(item.title)}">${escapeHtml(item.title)}</div>
-        <div class="cardAuthor">${escapeHtml(item.author)}</div>
-        ${tags.length ? `<div class="cardTags">${tags.slice(0, 3).map((tag) => `<span class="cardTag">${escapeHtml(tag)}</span>`).join('')}</div>` : ''}
-        ${actionsBlock}
-      </div>`;
-
-    card.querySelector('.readBtn')?.addEventListener('click', () => openBook(item.id, 0));
-    card.querySelector('.focusBtn')?.addEventListener('click', () => openBook(item.id, settings.duration));
-    card.querySelector('.downloadBtn')?.addEventListener('click', () => startDownload(item, card));
-    card.querySelector('.cardMenu').addEventListener('click', () => openBookMenu(item.id));
-
-    api.getCover(item.id).then((cover) => {
-      if (!cover?.dataUrl || !card.isConnected) return;
-      const img = card.querySelector('.coverImg');
-      img.src = cover.dataUrl;
-      img.classList.remove('hidden');
-      card.querySelector('.coverInitials').classList.add('hidden');
+    const cover = coverButton(item, 'shelfCover');
+    cover.dataset.bookId = item.id;
+    cover.classList.toggle('remote', !item.downloaded);
+    const state = !item.downloaded
+      ? 'not downloaded'
+      : ShelfCore.isFinished(progress)
+        ? 'finished'
+        : percent > 0
+          ? `${percent}% read`
+          : '';
+    cover.setAttribute(
+      'aria-label',
+      `${item.downloaded ? 'Read' : 'Download'} ${item.title} by ${item.author}${state ? `, ${state}` : ''}`
+    );
+    if (item.downloaded && percent > 0 && !ShelfCore.isFinished(progress)) {
+      cover.insertAdjacentHTML('beforeend', `<span class="coverProgress"><span style="width:${percent}%"></span></span>`);
+    }
+    if (!item.downloaded) {
+      cover.insertAdjacentHTML('beforeend', `<span class="coverBadge">
+        <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+          <circle class="ringFill" cx="17" cy="17" r="14" stroke-dasharray="87.96" stroke-dashoffset="87.96" transform="rotate(-90 17 17)"/>
+          <path d="M17 10v12m-5-5 5 5 5-5"/>
+        </svg></span>`);
+    }
+    cover.addEventListener('click', () => {
+      if (item.downloaded) openFromCover(item, cover);
+      else startDownload(item);
     });
 
-    grid.appendChild(card);
+    const menu = document.createElement('button');
+    menu.className = 'bookMenuBtn';
+    menu.innerHTML = icon('more');
+    menu.title = 'More options';
+    menu.setAttribute('aria-label', `More options for ${item.title}`);
+    menu.addEventListener('click', () => openBookMenu(item.id));
+    cell.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      openBookMenu(item.id);
+    });
+
+    const caption = document.createElement('div');
+    caption.className = 'bookCaption';
+    caption.innerHTML = `<div class="bookTitle" title="${escapeAttr(item.title)}">${escapeHtml(item.title)}</div>
+      <div class="bookAuthor">${escapeHtml(item.author)}</div>`;
+    cell.append(cover, menu, caption);
+    grid.appendChild(cell);
+    if (downloading.has(item.id)) showDownload(item.id);
   }
+}
+
+function showDownload(id) {
+  const cell = [...document.querySelectorAll('.book')].find((el) => el.dataset.bookId === id);
+  const ring = cell?.querySelector('.ringFill');
+  if (!ring) return;
+  const ratio = downloading.get(id);
+  cell.classList.toggle('downloading', downloading.has(id));
+  ring.style.strokeDashoffset = String(87.96 * (1 - (ratio ?? 0.08)));
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +399,8 @@ function openBookMenu(id) {
   if (!item) return;
   menuBookId = id;
   $('bookMenuTitle').textContent = item.title;
+  $('bookMenuFocus').textContent = `Focus for ${settings.duration} min`;
+  $('bookMenuFocus').classList.toggle('hidden', !item.downloaded);
   $('bookMenuRename').classList.toggle('hidden', !item.imported);
   $('bookMenuDelete').classList.toggle('hidden', !item.imported);
   $('bookMenuModal').classList.remove('hidden');
@@ -361,17 +478,19 @@ async function deleteShelfBook(id) {
   localStorage.removeItem('progress:' + id);
   localStorage.removeItem('shelf:state:' + id);
   localStorage.removeItem('shelf:words:' + id);
+  coverCache.delete(id);
   renderShelf();
 }
 
-async function startDownload(item, card) {
-  card.querySelector('.downloadBtn')?.classList.add('hidden');
-  card.querySelector('.downloadRing')?.classList.remove('hidden');
-  const result = await api.downloadBook(item.id);
+async function startDownload(item) {
+  if (downloading.has(item.id)) return;
+  downloading.set(item.id, null);
+  showDownload(item.id);
+  const result = await api.downloadBook(item.id).catch((error) => ({ ok: false, error: error.message }));
+  downloading.delete(item.id);
   if (!result.ok) {
+    showDownload(item.id);
     toast(result.error || 'Download failed');
-    card.querySelector('.downloadRing')?.classList.add('hidden');
-    card.querySelector('.downloadBtn')?.classList.remove('hidden');
     return;
   }
   catalog = await api.catalog();
@@ -411,22 +530,7 @@ function saveBookState() {
 }
 
 function turnPage(direction) {
-  if (!rendition) return;
-  playFlip(direction);
-  if (direction === 'next') rendition.next();
-  else rendition.prev();
-}
-
-function playFlip(direction) {
-  const wrap = $('readerWrap');
-  // Keep exactly one flip sheet alive, however fast the pages turn.
-  wrap.querySelector('.flipSheet')?.remove();
-  const sheet = document.createElement('div');
-  sheet.className = 'flipSheet' + (direction === 'prev' ? ' prev' : '');
-  sheet.innerHTML =
-    '<div class="flipFace flipFront"></div><div class="flipFace flipBack"></div>';
-  wrap.appendChild(sheet);
-  setTimeout(() => sheet.remove(), 540);
+  pageTurner?.turn(direction);
 }
 
 // Exact word count of the book's spine, cached per book. Mirrors the mobile
@@ -474,9 +578,23 @@ function countWordsInHtml(html) {
 }
 
 function addHighlight(annotation) {
-  rendition.annotations.highlight(annotation.cfi, {}, () => {}, 'shelf-hl', {
-    fill: '#e8c877',
-    'fill-opacity': '0.5',
+  rendition.annotations.highlight(
+    annotation.cfi,
+    {},
+    () => {},
+    'shelf-hl',
+    ShelfCore.highlightStyle(reading.look.dark)
+  );
+}
+
+function makePageTurner() {
+  pageTurner?.destroy();
+  pageTurner = ShelfPages.createTurner({
+    rendition,
+    host: $('readerHost'),
+    parent: $('readerWrap'),
+    paper: reading.look.paper,
+    zIndex: 4,
   });
 }
 
@@ -554,8 +672,9 @@ async function openBook(id, focusMinutes) {
   $('definitionCard').classList.add('hidden');
   $('readerPanel').classList.add('hidden');
   $('readerTitle').textContent = item.title;
-  $('shelfView').classList.add('hidden');
-  $('readerView').classList.remove('hidden');
+  // Before the book is laid out, so that it fits the emptier room.
+  ritual.pending = focusMinutes > 0;
+  showView('readerView');
 
   let payload;
   try {
@@ -575,26 +694,23 @@ async function openBook(id, focusMinutes) {
   showReaderControls();
   currentWordCount = await wordCountFor(id, payload.base64);
   book = ePub(base64ToArrayBuffer(payload.base64));
+  ShelfPages.startChaptersOnNewPage(book);
   rendition = book.renderTo('readerHost', {
     width: '100%',
     height: '100%',
     flow: 'paginated',
     spread: 'none',
   });
+  makePageTurner();
   window.__rendition = rendition;
   window.__book = book;
 
-  rendition.themes.default({
-    body: {
-      'font-family': 'Georgia, serif',
-      color: '#2b2118',
-      background: '#faf6ee',
-      'line-height': '1.65',
-    },
-    'p, li': { 'line-height': '1.65' },
-    a: { color: '#8a5a2b' },
+  reading.page = ShelfReading.attach({
+    rendition,
+    host: $('readerHost'),
+    look: reading.look,
+    fonts: FONT_FILES,
   });
-  rendition.themes.fontSize(fontPct + '%');
 
   for (const highlight of bookState.highlights) addHighlight(highlight);
 
@@ -602,9 +718,9 @@ async function openBook(id, focusMinutes) {
     currentContents = contents;
     const doc = contents.document;
     doc.addEventListener('click', (event) => {
-      const width = doc.documentElement.clientWidth;
-      if (event.clientX < width * 0.3) turnPage('prev');
-      else if (event.clientX > width * 0.7) turnPage('next');
+      const across = pageTurner.across(event);
+      if (across < 0.3) turnPage('prev');
+      else if (across > 0.7) turnPage('next');
     });
   });
 
@@ -624,11 +740,10 @@ async function openBook(id, focusMinutes) {
       if (book.locations.length()) percent = book.locations.percentageFromCfi(location.start.cfi);
     } catch {}
     currentLocation = { cfi: location.start.cfi, percent, href: location.start.href };
-    localStorage.setItem(
-      'progress:' + currentId,
-      JSON.stringify({ cfi: currentLocation.cfi, percent })
-    );
+    saveEpubPlace();
+    const turned = !reading.page.settled();
     if (sessionEndsAt) {
+      ritual.pages?.visit(location.start.cfi, turned);
       if (!sessionStartSent) {
         sessionStartSent = true;
         api.reportSessionSpeed({ startPercent: percent, totalWords: currentWordCount });
@@ -640,6 +755,7 @@ async function openBook(id, focusMinutes) {
   book.loaded.navigation
     .then((navigation) => {
       toc = flattenToc(navigation.toc);
+      if (currentLocation) saveEpubPlace();
     })
     .catch(() => {});
 
@@ -664,6 +780,22 @@ async function openBook(id, focusMinutes) {
   if (focusMinutes > 0) {
     await startFocus(focusMinutes);
   }
+  await Promise.resolve(afterDisplay).catch(() => {});
+}
+
+function saveEpubPlace() {
+  const [contents] = rendition.getContents();
+  localStorage.setItem(
+    'progress:' + currentId,
+    JSON.stringify({
+      cfi: currentLocation.cfi,
+      percent: currentLocation.percent,
+      updatedAt: Date.now(),
+      chapterWords: contents
+        ? ShelfNarration.chapterWordsLeft(book, contents, currentLocation.cfi, toc)
+        : null,
+    })
+  );
 }
 
 async function openDocument(item, payload) {
@@ -671,8 +803,8 @@ async function openDocument(item, payload) {
   host.innerHTML = '';
   $('prevPage').classList.add('hidden');
   $('nextPage').classList.add('hidden');
-  $('fontDown').classList.add('hidden');
-  $('fontUp').classList.add('hidden');
+  // A PDF is a picture of its pages: there is no text to set anew.
+  $('readingBtn').classList.toggle('hidden', payload.format === 'pdf');
   $('tocBtn').classList.add('hidden');
   $('docFindBtn').classList.add('hidden');
   $('docFindRow').classList.add('hidden');
@@ -715,7 +847,7 @@ async function openDocument(item, payload) {
 // Documents have no rendition - feed the same progress/speed pipeline directly.
 function reportDocumentLocation(percent) {
   if (!currentId) return;
-  localStorage.setItem('progress:' + currentId, JSON.stringify({ cfi: String(percent), percent }));
+  localStorage.setItem('progress:' + currentId, JSON.stringify({ cfi: String(percent), percent, updatedAt: Date.now() }));
   if (!sessionEndsAt) return;
   if (!sessionStartSent) {
     sessionStartSent = true;
@@ -779,26 +911,47 @@ function jumpDocMatch(cursor) {
 function showReaderControls() {
   $('prevPage').classList.remove('hidden');
   $('nextPage').classList.remove('hidden');
-  $('fontDown').classList.remove('hidden');
-  $('fontUp').classList.remove('hidden');
+  $('readingBtn').classList.remove('hidden');
   $('tocBtn').classList.remove('hidden');
 }
 
 function closeBook() {
   detachNarration();
+  pageTurner?.destroy();
+  pageTurner = null;
   try {
     book?.destroy();
   } catch {}
   book = null;
   rendition = null;
+  reading.page = null;
+  toggleReadingPanel(false);
   currentId = null;
   currentLocation = null;
+  ritual.pending = false;
   $('readerHost').innerHTML = '';
   $('readerPanel').classList.add('hidden');
   $('selectionBar').classList.add('hidden');
   $('definitionCard').classList.add('hidden');
-  $('readerView').classList.add('hidden');
-  $('shelfView').classList.remove('hidden');
+  showView('shelfView');
+  renderShelf();
+}
+
+/** Exactly one screen shows at a time. */
+function showView(id) {
+  for (const view of ['shelfView', 'readerView', 'notesView', 'statsView']) {
+    $(view).classList.toggle('hidden', view !== id);
+  }
+  updateFocusRoom();
+}
+
+/** Back from Stats or Notes: to the open book, or else the shelf. */
+function leaveSideView() {
+  if (currentId) {
+    showView('readerView');
+    return;
+  }
+  showView('shelfView');
   renderShelf();
 }
 
@@ -833,7 +986,8 @@ function panelRow(title, meta, onOpen, onRemove) {
   if (onRemove) {
     const remove = document.createElement('button');
     remove.className = 'rowBtn';
-    remove.textContent = '✕';
+    remove.innerHTML = icon('close');
+    remove.setAttribute('aria-label', 'Remove');
     remove.addEventListener('click', (event) => {
       event.stopPropagation();
       onRemove();
@@ -1236,6 +1390,9 @@ async function startFocus(minutes) {
     strictMode: settings.strictMode,
   });
   sessionEndsAt = endsAt;
+  ritual.pending = false;
+  ritual.pages = ShelfCore.createPageCounter();
+  if (currentLocation) ritual.pages.visit(currentLocation.cfi);
   kills = 0;
   sessionStartSent = false;
   if (currentLocation) {
@@ -1251,6 +1408,8 @@ async function startFocus(minutes) {
   clearInterval(sessionTimer);
   sessionTimer = setInterval(tickSession, 500);
   tickSession();
+  updateFocusRoom();
+  breathe(minutes);
 }
 
 function tickSession() {
@@ -1282,10 +1441,12 @@ function endSessionUi() {
 }
 
 async function requestEndSession(mode = 'end') {
+  ritual.finishBreath?.();
   endModalMode = mode;
   const status = await api.sessionStatus();
   if (!status) {
     endSessionUi();
+    updateFocusRoom();
     if (mode === 'quit') api.quitApp();
     return;
   }
@@ -1336,7 +1497,17 @@ async function confirmEnd() {
   }
   closeEndModal();
   endSessionUi();
-  if (endModalMode === 'quit') api.quitApp();
+  if (endModalMode === 'quit') {
+    api.quitApp();
+    return;
+  }
+  const { summary } = result;
+  if (summary && summary.endedAt - summary.startedAt >= ShelfCore.SUMMARY_SECONDS * 1000) {
+    await showSessionSummary(summary);
+  }
+  ritual.pages = null;
+  updateFocusRoom();
+  await refreshStats();
 }
 
 // ---------------------------------------------------------------------------
@@ -1487,16 +1658,8 @@ function computeStreak() {
 }
 
 function showStats() {
-  $('shelfView').classList.add('hidden');
-  $('readerView').classList.add('hidden');
-  $('statsView').classList.remove('hidden');
+  showView('statsView');
   renderStatsView();
-}
-
-function hideStats() {
-  $('statsView').classList.add('hidden');
-  $('shelfView').classList.remove('hidden');
-  renderShelf();
 }
 
 function renderStatsView() {
@@ -1537,15 +1700,12 @@ function renderStatsView() {
   renderBookTotals();
   renderFinishCard();
 
-  const list = $('sessionList');
-  if (!stats.sessions.length) {
-    list.innerHTML = '<div class="emptyCard">No sessions yet. Start a focus session from the shelf and it will show up here.</div>';
-    return;
-  }
-  list.innerHTML = stats.sessions
+  $('statsDetail').classList.toggle('hidden', !stats.sessions.length);
+  $('statsEmpty').classList.toggle('hidden', stats.sessions.length > 0);
+  $('sessionList').innerHTML = stats.sessions
     .slice(0, 30)
     .map((session) => {
-      const title = catalog.find((book) => book.id === session.bookId)?.title ?? 'Unknown book';
+      const title = sessionTitle(session.bookId);
       const minutes = Math.round((session.endedAt - session.startedAt) / 60000);
       const date = new Date(session.endedAt).toLocaleDateString(undefined, {
         month: 'short',
@@ -1565,6 +1725,15 @@ function renderStatsView() {
 // ---------------------------------------------------------------------------
 // Stats: speed, week and per-book helpers
 // ---------------------------------------------------------------------------
+
+const sessionTitle = (bookId) =>
+  catalog.find((entry) => entry.id === bookId)?.title ?? 'A book no longer on your shelf';
+
+/** Hides a chart and its heading until there is something to draw. */
+function showChart(id, visible) {
+  $(id).classList.toggle('hidden', !visible);
+  $(id).previousElementSibling.classList.toggle('hidden', !visible);
+}
 
 function sessionMinutes(session) {
   return (session.endedAt - session.startedAt) / 60000;
@@ -1616,6 +1785,7 @@ function last7Days() {
 
 function renderWeekChart() {
   const days = last7Days();
+  showChart('weekChart', days.some((day) => day.minutes > 0));
   const max = Math.max(1, ...days.map((day) => day.minutes));
   $('weekChart').innerHTML = days
     .map(
@@ -1633,11 +1803,8 @@ function renderSpeedChart() {
     .filter((s) => s.wpm > 0)
     .sort((a, b) => a.endedAt - b.endedAt)
     .slice(-10);
-  if (speeds.length < 2) {
-    $('speedChart').innerHTML =
-      '<div class="muted chartEmpty">Read a couple of sessions to see your speed trend.</div>';
-    return;
-  }
+  showChart('speedChart', speeds.length >= 2);
+  if (speeds.length < 2) return;
   const max = Math.max(1, ...speeds.map((s) => s.wpm));
   $('speedChart').innerHTML = speeds
     .map(
@@ -1660,14 +1827,11 @@ function renderBookTotals() {
     totals.set(key, entry);
   }
   const rows = [...totals.entries()].sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 5);
-  if (!rows.length) {
-    $('bookTotals').innerHTML = '<div class="muted chartEmpty">No sessions yet.</div>';
-    return;
-  }
+  showChart('bookTotals', rows.length > 0);
   const max = Math.max(1, ...rows.map(([, entry]) => entry.minutes));
   $('bookTotals').innerHTML = rows
     .map(([bookId, entry]) => {
-      const title = catalog.find((b) => b.id === bookId)?.title ?? 'Unknown book';
+      const title = sessionTitle(bookId);
       return `<div class="bookTotalRow">
         <div class="bookTotalHeader"><span class="bookTotalTitle">${escapeHtml(title)}</span><span class="muted">${Math.round(entry.minutes)} min · ${entry.count} session${entry.count === 1 ? '' : 's'}</span></div>
         <div class="bookTotalTrack"><div class="bookTotalFill" style="width:${Math.round((entry.minutes / max) * 100)}%"></div></div>
@@ -1677,15 +1841,9 @@ function renderBookTotals() {
 }
 
 function currentBookProgress() {
-  let best = null;
-  for (const item of catalog) {
-    const progress = progressFor(item.id);
-    if (!progress || !(progress.percent > 0) || progress.percent >= 0.99) continue;
-    if (!best || (progress.updatedAt || 0) > (best.updatedAt || 0)) {
-      best = { ...progress, bookId: item.id };
-    }
-  }
-  return best;
+  const progress = progressById();
+  const bookId = ShelfCore.currentBookId(progress, catalog.map((item) => item.id));
+  return bookId ? { ...progress[bookId], bookId } : null;
 }
 
 function renderFinishCard() {
@@ -1730,7 +1888,7 @@ async function clearStats() {
     return;
   }
   stats = await api.getStats();
-  renderStatsLine();
+  renderGoal();
   renderStatsView();
 }
 
@@ -1768,17 +1926,8 @@ function restoreLocalData(data = {}) {
 // ---------------------------------------------------------------------------
 
 function showNotes() {
-  $('shelfView').classList.add('hidden');
-  $('readerView').classList.add('hidden');
-  $('statsView').classList.add('hidden');
-  $('notesView').classList.remove('hidden');
+  showView('notesView');
   renderNotes();
-}
-
-function hideNotes() {
-  $('notesView').classList.add('hidden');
-  $('shelfView').classList.remove('hidden');
-  renderShelf();
 }
 
 function renderNotes() {
@@ -1815,7 +1964,8 @@ function renderNotes() {
         notesKind === 'highlights' ? entry.text : `${entry.word} - ${entry.definition || ''}`;
       const remove = document.createElement('button');
       remove.className = 'rowBtn';
-      remove.textContent = '✕';
+      remove.innerHTML = icon('close');
+    remove.setAttribute('aria-label', 'Remove');
       remove.addEventListener('click', () => {
         const key = notesKind === 'highlights' ? 'highlights' : 'vocab';
         state[key].splice(index, 1);
@@ -1962,13 +2112,13 @@ function openCatalogBrowser(url) {
 const TOUR_STEPS = [
   {
     kicker: 'YOUR SHELF',
-    title: 'Pick a book',
-    body: 'Classics come bundled, and your own EPUBs, PDFs and text files sit right beside them. Your place in each book is saved automatically.',
+    title: 'Pick a cover',
+    body: 'The book you are reading waits at the top. Click any cover to open it, or right-click for more. Classics come bundled, and your own EPUBs, PDFs and text files sit right beside them. Your place in each book is saved automatically.',
   },
   {
     kicker: 'FOCUS SESSIONS',
-    title: 'Choose a length, tap Focus',
-    body: 'A session keeps you in the book until the timer ends. Your own lock message appears whenever you try to leave.',
+    title: 'Tap Focus and settle in',
+    body: 'A session opens with one breath, then shows only the page. Move the mouse to the top or bottom edge for the controls. Your own lock message appears whenever you try to leave.',
   },
   {
     kicker: 'THE LOCK',
@@ -1978,7 +2128,7 @@ const TOUR_STEPS = [
   {
     kicker: 'LISTEN',
     title: 'Let Shelf read to you',
-    body: 'Tap Listen in any book for a natural voice that breathes and pauses, with each word highlighted as it is spoken. The voice downloads once and works offline.',
+    body: 'Tap Listen in any book for a natural voice that pauses where a reader would, with each word highlighted as it is spoken. Set a sleep timer and drift off. The voice downloads once and works offline.',
   },
   {
     kicker: 'NOTES',
@@ -2022,7 +2172,7 @@ function finishTour() {
 
 function bindEvents() {
   bindNarration();
-  $('backBtn').addEventListener('click', closeBook);
+  $('backBtn').addEventListener('click', leaveBook);
   $('prevPage').addEventListener('click', () => turnPage('prev'));
   $('nextPage').addEventListener('click', () => turnPage('next'));
   $('themeBtn').addEventListener('click', () => {
@@ -2030,7 +2180,7 @@ function bindEvents() {
   });
   $('settingsBtn').addEventListener('click', openSettings);
   $('statsBtn').addEventListener('click', showStats);
-  $('statsBackBtn').addEventListener('click', hideStats);
+  $('statsBackBtn').addEventListener('click', leaveSideView);
   $('saveSettingsBtn').addEventListener('click', saveSettings);
   $('checkUpdateBtn').addEventListener('click', checkUpdate);
   $('findBtn').addEventListener('click', openFind);
@@ -2060,7 +2210,7 @@ function bindEvents() {
     if (
       !settingsPanel.classList.contains('hidden') &&
       !settingsPanel.contains(target) &&
-      !target.closest('#settingsBtn')
+      !target.closest('#settingsBtn, #goalBtn')
     ) {
       settingsPanel.classList.add('hidden');
     }
@@ -2077,18 +2227,16 @@ function bindEvents() {
     if (event.key !== 'Escape') return;
     $('settingsPanel').classList.add('hidden');
     $('findPanel').classList.add('hidden');
+    $('bookMenuModal').classList.add('hidden');
     $('readerPanel').classList.add('hidden');
     $('definitionCard').classList.add('hidden');
     closeCatalogBrowser();
   });
 
   api.onDownloadProgress(({ id, ratio }) => {
-    const card = document.querySelector(`.card[data-book-id="${id}"]`);
-    if (!card) return;
-    const fill = card.querySelector('.ringFill');
-    const label = card.querySelector('.ringLabel');
-    if (fill && ratio != null) fill.style.strokeDashoffset = String(87.96 * (1 - ratio));
-    if (label) label.textContent = ratio != null ? Math.round(ratio * 100) + '%' : '…';
+    if (!downloading.has(id)) return;
+    downloading.set(id, ratio);
+    showDownload(id);
   });
   $('endSessionBtn').addEventListener('click', () => requestEndSession('end'));
   $('cancelEndBtn').addEventListener('click', closeEndModal);
@@ -2096,14 +2244,7 @@ function bindEvents() {
   $('passcodeInput').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') confirmEnd();
   });
-  $('fontDown').addEventListener('click', () => {
-    fontPct = Math.max(80, fontPct - 10);
-    rendition?.themes.fontSize(fontPct + '%');
-  });
-  $('fontUp').addEventListener('click', () => {
-    fontPct = Math.min(160, fontPct + 10);
-    rendition?.themes.fontSize(fontPct + '%');
-  });
+  bindReading();
 
   $('tocBtn').addEventListener('click', () => {
     const panel = $('readerPanel');
@@ -2120,7 +2261,7 @@ function bindEvents() {
   $('selHighlight').addEventListener('click', () => {
     if (!selection) return;
     if (!bookState.highlights.some((entry) => entry.cfi === selection.cfi)) {
-      const annotation = { cfi: selection.cfi, text: selection.text.slice(0, 200) };
+      const annotation = { cfi: selection.cfi, text: selection.text.slice(0, 200), at: Date.now() };
       bookState.highlights.push(annotation);
       addHighlight(annotation);
       saveBookState();
@@ -2142,6 +2283,14 @@ function bindEvents() {
 
   // Book menu
   $('bookMenuCancel').addEventListener('click', () => $('bookMenuModal').classList.add('hidden'));
+  $('bookMenuFocus').addEventListener('click', () => {
+    $('bookMenuModal').classList.add('hidden');
+    const item = catalog.find((entry) => entry.id === menuBookId);
+    const cover = [...document.querySelectorAll('.shelfCover')].find(
+      (el) => el.dataset.bookId === menuBookId
+    );
+    if (item && cover) openFromCover(item, cover, settings.duration);
+  });
   $('bookMenuTags').addEventListener('click', () => {
     $('bookMenuModal').classList.add('hidden');
     if (menuBookId) openTagModal(menuBookId);
@@ -2204,7 +2353,7 @@ function bindEvents() {
 
   // Notes library
   $('notesBtn').addEventListener('click', showNotes);
-  $('notesBackBtn').addEventListener('click', hideNotes);
+  $('notesBackBtn').addEventListener('click', leaveSideView);
   $('notesHighlightsTab').addEventListener('click', () => {
     notesKind = 'highlights';
     renderNotes();
@@ -2235,7 +2384,6 @@ function bindEvents() {
     stats = await api.getStats();
     const restored = restoreLocalData(result.localData);
     renderShelf();
-    renderStatsLine();
     toast(
       `Restored ${result.booksAdded} book(s), ${result.sessionsAdded} session(s), ${restored} reading record(s)`
     );
@@ -2262,16 +2410,20 @@ function bindEvents() {
 
   api.onSessionDone((summary) => {
     endSessionUi();
-    toast(`Session complete - ${summary.plannedMinutes} minutes, ${summary.kills} apps blocked`);
-    api.getStats().then((value) => {
-      stats = value;
-      renderStatsLine();
-      if (!$('statsView').classList.contains('hidden')) renderStatsView();
-    });
+    showSessionSummary(summary).then(updateFocusRoom);
+    refreshStats();
   });
+  bindRitual();
+}
+
+async function refreshStats() {
+  stats = await api.getStats();
+  renderGoal();
+  if (!$('statsView').classList.contains('hidden')) renderStatsView();
 }
 
 async function init() {
+  drawIcons();
   applyTheme(localStorage.getItem(THEME_KEY) || 'light');
   [catalog, settings, stats] = await Promise.all([
     api.catalog(),
@@ -2279,8 +2431,8 @@ async function init() {
     api.getStats(),
   ]);
   renderShelf();
-  renderStatsLine();
   bindEvents();
+  $('goalBtn').addEventListener('click', openSettings);
 
   // A session restored after a crash or restart keeps its bar and clock.
   const status = await api.sessionStatus();

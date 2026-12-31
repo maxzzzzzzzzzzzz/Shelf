@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 
 import { NotesIcon, ShelfIcon, StatsIcon } from '@/components/TabIcons';
+import { SANS } from '@/components/Type';
 import { useTheme } from '@/lib/theme';
 
 export default function TabsLayout() {
@@ -15,6 +16,7 @@ export default function TabsLayout() {
           backgroundColor: colors.card,
           borderTopColor: colors.border,
         },
+        tabBarLabelStyle: { fontFamily: SANS, fontWeight: '600' },
         sceneStyle: { backgroundColor: colors.bg },
       }}
     >

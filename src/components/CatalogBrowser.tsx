@@ -1,16 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  BackHandler,
-  Linking,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, BackHandler, Linking, Pressable, StyleSheet, View } from 'react-native';
 import WebView from 'react-native-webview';
 import type { WebViewNavigation } from 'react-native-webview';
 
+import { Icon } from '@/components/Icon';
+import { Text } from '@/components/Type';
 import { hostFromUrl, isBookFileUrl } from '@/lib/catalog';
 import { useTheme } from '@/lib/theme';
 import type { Palette } from '@/lib/theme';
@@ -67,24 +61,20 @@ export function CatalogBrowser({ url, onFileLink }: Props) {
           disabled={!nav?.canGoBack}
           hitSlop={8}
         >
-          <Text style={[styles.navButton, !nav?.canGoBack && styles.navButtonDisabled]}>
-            ‹
-          </Text>
+          <Icon name="left" color={nav?.canGoBack ? colors.accent : colors.border} size={24} />
         </Pressable>
         <Pressable
           onPress={() => webviewRef.current?.goForward()}
           disabled={!nav?.canGoForward}
           hitSlop={8}
         >
-          <Text style={[styles.navButton, !nav?.canGoForward && styles.navButtonDisabled]}>
-            ›
-          </Text>
+          <Icon name="right" color={nav?.canGoForward ? colors.accent : colors.border} size={24} />
         </Pressable>
         <Text style={styles.host} numberOfLines={1}>
           {hostFromUrl(nav?.url ?? url)}
         </Text>
         <Pressable onPress={() => webviewRef.current?.reload()} hitSlop={8}>
-          <Text style={styles.navButton}>⟳</Text>
+          <Icon name="reload" color={colors.accent} size={22} />
         </Pressable>
         <Pressable
           onPress={() => {
@@ -92,7 +82,7 @@ export function CatalogBrowser({ url, onFileLink }: Props) {
           }}
           hitSlop={8}
         >
-          <Text style={styles.navButton}>↗</Text>
+          <Icon name="external" color={colors.accent} size={22} />
         </Pressable>
       </View>
       <WebView
@@ -137,8 +127,6 @@ const makeStyles = (colors: Palette) =>
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
     },
-    navButton: { color: colors.accent, fontSize: 20, fontWeight: '600' },
-    navButtonDisabled: { color: colors.border },
     host: { flex: 1, color: colors.muted, fontSize: 13, textAlign: 'right' },
     webview: { flex: 1, backgroundColor: colors.bg },
     loading: {

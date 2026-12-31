@@ -9,8 +9,8 @@
     <header id="topbar">
       <div class="brand">SHELF<span class="tagline">Read instead.</span></div>
       <div class="topActions">
-        <span id="statsLine" class="statsLine"></span>
-        <button id="themeBtn" class="btn ghost iconBtn" title="Toggle theme">☾</button>
+        <button id="goalBtn" class="goalBtn hidden"></button>
+        <button id="themeBtn" class="btn ghost iconBtn" title="Toggle theme" aria-label="Toggle theme"></button>
         <button id="statsBtn" class="btn ghost">Stats</button>
         <button id="notesBtn" class="btn ghost">Notes</button>
         <button id="findBtn" class="btn">Find books</button>
@@ -20,26 +20,24 @@
 
     <main>
       <section id="shelfView">
-        <div class="hero">
+        <div id="currentBook" class="currentBook hidden"></div>
+        <div class="shelfHead">
           <h1>Your shelf</h1>
-          <p>Pick a book, start a focus session, and let Shelf keep the noise out.</p>
+          <div id="tagFilterRow" class="tagFilterRow hidden"></div>
+          <input id="shelfSearch" class="shelfSearch" type="search" placeholder="Search" aria-label="Search your shelf" />
         </div>
-        <input id="shelfSearch" class="shelfSearch" type="search" placeholder="Search your shelf" />
-        <div id="tagFilterRow" class="tagFilterRow hidden"></div>
-        <div id="goalCard" class="goalCard hidden"></div>
-        <div id="shelfGrid" class="grid"></div>
+        <div id="shelfGrid" class="shelfGrid"></div>
         <div id="shelfEmpty" class="emptyCard hidden"></div>
       </section>
 
       <section id="readerView" class="hidden">
         <div id="readerTopbar">
-          <button id="backBtn" class="btn ghost">‹ Back</button>
+          <button id="backBtn" class="btn ghost" data-icon="left">Back</button>
           <span id="readerTitle" class="readerTitle"></span>
-          <button id="tocBtn" class="btn ghost" title="Contents">☰</button>
-          <button id="docFindBtn" class="btn ghost hidden" title="Find in document">⌕</button>
+          <button id="tocBtn" class="btn ghost" title="Contents" aria-label="Contents" data-icon="list"></button>
+          <button id="docFindBtn" class="btn ghost hidden" title="Find in document" aria-label="Find in document" data-icon="search"></button>
           <button id="listenBtn" class="btn ghost hidden" title="Read aloud">Listen</button>
-          <button id="fontDown" class="btn ghost">A−</button>
-          <button id="fontUp" class="btn ghost">A+</button>
+          <button id="readingBtn" class="btn ghost readingBtn" title="Text and page" aria-label="Text and page" aria-expanded="false" aria-controls="readingPanel">Aa</button>
           <span id="sessionClock" class="sessionClock hidden"></span>
         </div>
         <div id="narrationBar" class="narrationBar hidden" role="region" aria-label="Read aloud">
@@ -51,27 +49,29 @@
             <button id="narrationCancel" class="btn smallBtn hidden">Cancel</button>
           </div>
           <div id="narrationPlayer" class="narrationRow">
-            <button id="narrationBack" class="btn ghost smallBtn" aria-label="Previous sentence">⏮</button>
-            <button id="narrationPlay" class="btn primary narrationPlay" aria-label="Read aloud">▶</button>
-            <button id="narrationForward" class="btn ghost smallBtn" aria-label="Next sentence">⏭</button>
+            <button id="narrationBack" class="btn ghost smallBtn" aria-label="Previous sentence" data-icon="back"></button>
+            <button id="narrationPlay" class="btn primary narrationPlay" aria-label="Read aloud" data-icon="play"></button>
+            <button id="narrationForward" class="btn ghost smallBtn" aria-label="Next sentence" data-icon="forward"></button>
             <span id="narrationStatus" class="narrationText" role="status"></span>
             <label class="narrationField">AI voice <select id="narrationVoice"></select></label>
             <label class="narrationField">Speed <select id="narrationRate"></select></label>
+            <button id="narrationExpand" class="btn smallBtn">Listening screen</button>
           </div>
-          <button id="narrationClose" class="btn ghost smallBtn" aria-label="Close read aloud">✕</button>
+          <button id="narrationClose" class="btn ghost smallBtn" aria-label="Close read aloud" data-icon="close"></button>
         </div>
+        <div id="readingPanel" class="readingPanel hidden" role="dialog" aria-label="Text and page"></div>
         <div id="readerWrap">
-          <button id="prevPage" class="pageBtn prev" aria-label="Previous page">‹</button>
+          <button id="prevPage" class="pageBtn prev" aria-label="Previous page" data-icon="left"></button>
           <div id="readerHost"></div>
-          <button id="nextPage" class="pageBtn next" aria-label="Next page">›</button>
+          <button id="nextPage" class="pageBtn next" aria-label="Next page" data-icon="right"></button>
         </div>
 
         <div id="docFindRow" class="docFindRow hidden">
           <input id="docFindInput" type="search" placeholder="Find in document" />
           <span id="docFindCount" class="docFindCount"></span>
-          <button id="docFindPrev" class="btn ghost smallBtn">‹</button>
-          <button id="docFindNext" class="btn ghost smallBtn">›</button>
-          <button id="docFindClose" class="btn ghost smallBtn">✕</button>
+          <button id="docFindPrev" class="btn ghost smallBtn" aria-label="Previous match" data-icon="left"></button>
+          <button id="docFindNext" class="btn ghost smallBtn" aria-label="Next match" data-icon="right"></button>
+          <button id="docFindClose" class="btn ghost smallBtn" aria-label="Close search" data-icon="close"></button>
         </div>
 
         <aside id="readerPanel" class="readerPanel hidden">
@@ -81,7 +81,7 @@
             <button class="panelTab" data-tab="highlights">Highlights</button>
             <button class="panelTab" data-tab="search">Search</button>
             <button class="panelTab" data-tab="words">Words</button>
-            <button id="panelClose" class="panelClose">✕</button>
+            <button id="panelClose" class="panelClose" aria-label="Close panel" data-icon="close"></button>
           </div>
           <div id="panelBody" class="panelBody"></div>
         </aside>
@@ -93,13 +93,13 @@
         </div>
 
         <div id="undoBar" class="selectionBar hidden">
-          <button id="undoBtn" class="selBtn">✓ Highlighted · Undo</button>
+          <button id="undoBtn" class="selBtn" data-icon="check">Highlighted · Undo</button>
         </div>
 
         <div id="definitionCard" class="definitionCard hidden">
           <div class="definitionHeader">
             <span id="definitionWord"></span>
-            <button id="definitionClose" class="panelClose">✕</button>
+            <button id="definitionClose" class="panelClose" aria-label="Close definition" data-icon="close"></button>
           </div>
           <div id="definitionBody"></div>
         </div>
@@ -107,7 +107,7 @@
 
       <section id="notesView" class="hidden">
         <div class="statsHeader">
-          <button id="notesBackBtn" class="btn ghost">‹ Back</button>
+          <button id="notesBackBtn" class="btn ghost" data-icon="left">Back</button>
           <h1>Words worth keeping</h1>
         </div>
         <div class="notesSegmentRow">
@@ -119,10 +119,11 @@
 
       <section id="statsView" class="hidden">
         <div class="statsHeader">
-          <button id="statsBackBtn" class="btn ghost">‹ Back</button>
+          <button id="statsBackBtn" class="btn ghost" data-icon="left">Back</button>
           <h1>Your reading life</h1>
         </div>
         <div id="statGrid" class="statGrid"></div>
+        <div id="statsDetail">
         <h2 class="statsSubhead">Last 7 days</h2>
         <div id="weekChart" class="weekChart"></div>
         <h2 class="statsSubhead">Speed trend</h2>
@@ -138,6 +139,8 @@
           </div>
         </div>
         <div id="sessionList"></div>
+        </div>
+        <div id="statsEmpty" class="emptyCard">Your reading life starts with one focus session. It will show up here.</div>
       </section>
     </main>
 
@@ -224,11 +227,11 @@
 
     <div id="browserOverlay" class="browserOverlay hidden">
       <div class="browserBar">
-        <button id="browserBack" class="btn ghost" title="Back">‹</button>
-        <button id="browserForward" class="btn ghost" title="Forward">›</button>
-        <button id="browserReload" class="btn ghost" title="Reload">⟳</button>
+        <button id="browserBack" class="btn ghost" title="Back" aria-label="Back" data-icon="left"></button>
+        <button id="browserForward" class="btn ghost" title="Forward" aria-label="Forward" data-icon="right"></button>
+        <button id="browserReload" class="btn ghost" title="Reload" aria-label="Reload" data-icon="reload"></button>
         <span id="browserHost" class="browserHost"></span>
-        <button id="browserClose" class="btn ghost" title="Close">✕</button>
+        <button id="browserClose" class="btn ghost" title="Close" aria-label="Close" data-icon="close"></button>
       </div>
       <div id="browserSurface" class="browserSurface"></div>
     </div>
@@ -237,6 +240,7 @@
       <div class="modalCard">
         <h3 id="bookMenuTitle"></h3>
         <p class="muted">What do you want to do?</p>
+        <button id="bookMenuFocus" class="btn primary modalAction"></button>
         <button id="bookMenuTags" class="btn modalAction">Collections</button>
         <button id="bookMenuRename" class="btn modalAction">Rename</button>
         <button id="bookMenuDelete" class="btn modalAction dangerText">Delete</button>
@@ -273,6 +277,35 @@
       </div>
     </div>
 
+    <div id="listenView" class="listenView hidden" role="dialog" aria-modal="true" aria-labelledby="listenTitle">
+      <div id="listenRoom" class="listenRoom" aria-hidden="true"><div id="listenGlow" class="listenGlow"></div></div>
+      <button id="listenDown" class="listenPill listenDown"></button>
+      <div id="listenBook" class="listenBook">
+        <div id="listenCoverPlace" class="listenCoverPlace"></div>
+        <div class="listenWords">
+          <h1 id="listenTitle"></h1>
+          <div id="listenAuthor" class="listenAuthor"></div>
+          <div id="listenChapter" class="listenChapter"></div>
+        </div>
+      </div>
+      <!-- Hidden from screen readers: they would talk over the voice. -->
+      <div id="listenText" class="listenText" aria-hidden="true"><div id="listenLines" class="listenLines"></div></div>
+      <div id="listenDeck" class="listenDeck">
+        <button id="listenVoice" class="listenPill" aria-haspopup="dialog" aria-expanded="false"></button>
+        <div class="listenMain">
+          <button id="listenBack" class="listenStep" aria-label="Previous sentence"></button>
+          <button id="listenPlay" class="listenPlay"></button>
+          <button id="listenForward" class="listenStep" aria-label="Next sentence"></button>
+          <div id="listenStatus" class="listenStatus" role="status"></div>
+        </div>
+        <div class="listenRight">
+          <button id="listenRate" class="listenPill" aria-haspopup="dialog" aria-expanded="false"></button>
+          <button id="listenSleep" class="listenPill" aria-haspopup="dialog" aria-expanded="false"></button>
+        </div>
+      </div>
+      <div id="listenMenu" class="listenMenu hidden" role="dialog"></div>
+    </div>
+
     <div id="endModal" class="modal hidden">
       <div class="modalCard">
         <h3 id="endModalTitle">End focus session?</h3>
@@ -293,6 +326,10 @@
       <button id="endSessionBtn" class="btn danger">End session</button>
     </div>
 
+    <!-- During a session the controls wait beyond the edges. -->
+    <div id="focusTop" class="focusEdge" aria-hidden="true"></div>
+    <div id="focusBottom" class="focusEdge" aria-hidden="true"></div>
+
     <div id="tourOverlay" class="tourOverlay hidden">
       <div id="tourKicker" class="tourKicker"></div>
       <h1 id="tourTitle" class="tourTitle"></h1>
@@ -308,8 +345,15 @@
     <script src="../assets/epub.min.js"></script>
     <script src="../narration/core.js"></script>
     <script src="narrationPage.js"></script>
+    <script src="pageTurn.js"></script>
     <script src="pdfView.js"></script>
     <script src="narration.js"></script>
+    <script src="listen.js"></script>
+    <script src="shelfCore.js"></script>
+    <script src="flight.js"></script>
+    <script src="ritual.js"></script>
+    <script src="readingPage.js"></script>
+    <script src="reading.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

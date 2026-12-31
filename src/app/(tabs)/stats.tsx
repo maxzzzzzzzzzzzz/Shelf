@@ -1,29 +1,21 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import {
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, Share, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text } from '@/components/Type';
 import { getAllBooks } from '@/lib/library';
 import {
   averageWpm,
-  currentBookProgress,
   dailyAverageMinutes,
   daysToFinish,
-  formatMinutes,
   minutesToFinish,
   speedImprovement,
   speedTrend,
+  todayTargetMinutes,
 } from '@/lib/speed';
-import { computeStreak, minutesByDay, totalsByBook } from '@/lib/stats';
+import { currentBookId, formatMinutes } from '@/lib/shelfCore';
+import { computeStreak, minutesByDay, todayMinutes, totalsByBook } from '@/lib/stats';
 import { storage } from '@/lib/storage';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { Book, Progress, SessionRecord } from '@/lib/types';
@@ -38,17 +30,20 @@ export default function StatsScreen() {
   // Computed after the async load, not during render: the streak depends on
   // "today", which is an impure clock read.
   const [streak, setStreak] = useState(0);
+  const [today, setToday] = useState(0);
+  const [goalMinutes, setGoalMinutes] = useState(0);
   const insets = useSafeAreaInsets();
 
   useFocusEffect(
     useCallback(() => {
       let active = true;
       (async () => {
-        const [allSessions, allBooks, allProgress, allWordCounts] = await Promise.all([
+        const [allSessions, allBooks, allProgress, allWordCounts, goal] = await Promise.all([
           storage.loadSessions(),
           getAllBooks(),
           storage.loadProgress(),
           storage.loadWordCounts(),
+          storage.loadGoalMinutes(),
         ]);
         if (active) {
           setSessions(allSessions);
@@ -56,6 +51,8 @@ export default function StatsScreen() {
           setProgress(allProgress);
           setWordCounts(allWordCounts);
           setStreak(computeStreak(allSessions));
+          setToday(todayMinutes(allSessions));
+          setGoalMinutes(goal);
         }
       })();
       return () => {
@@ -74,20 +71,24 @@ export default function StatsScreen() {
   const byBook = totalsByBook(sessions).slice(0, 5);
   const bookMax = Math.max(1, ...byBook.map((entry) => entry.seconds));
   const bookTitle = (bookId: string) =>
-    books.find((b) => b.id === bookId)?.title ?? 'Unknown book';
+    books.find((b) => b.id === bookId)?.title ?? 'A book no longer on your shelf';
 
   const speed = averageWpm(sessions);
   const improvement = speedImprovement(sessions);
-  const current = currentBookProgress(progress);
-  const currentBook = current ? books.find((book) => book.id === current.bookId) : undefined;
+  const currentId = currentBookId(progress, books.map((book) => book.id));
+  const currentBook = books.find((book) => book.id === currentId);
   const finishMinutes =
-    current && speed
-      ? minutesToFinish(1 - current.percent, wordCounts[current.bookId] ?? 0, speed)
+    currentBook && speed
+      ? minutesToFinish(1 - progress[currentBook.id].percent, wordCounts[currentBook.id] ?? 0, speed)
       : null;
   const finishDays =
     finishMinutes !== null
-      ? daysToFinish(finishMinutes, Math.max(1, dailyAverageMinutes(sessions)))
+      ? daysToFinish(finishMinutes, Math.max(dailyAverageMinutes(sessions), goalMinutes))
       : null;
+  const todayTarget =
+    finishMinutes !== null && finishDays !== null
+      ? todayTargetMinutes(finishMinutes, finishDays, today, goalMinutes)
+      : 0;
 
   const exportHistory = async () => {
     const payload = sessions.map((session) => ({ ...session, book: bookTitle(session.bookId) }));
@@ -162,6 +163,8 @@ export default function StatsScreen() {
         ))}
       </View>
 
+      {week.some((day) => day.minutes > 0) ? (
+        <>
       <Text style={styles.sectionLabel}>Last 7 days</Text>
       <View style={styles.weekCard}>
         {week.map((day) => (
@@ -179,6 +182,8 @@ export default function StatsScreen() {
           </View>
         ))}
       </View>
+        </>
+      ) : null}
 
       {trend.length >= 2 ? (
         <>
@@ -218,6 +223,7 @@ export default function StatsScreen() {
               {finishDays !== null
                 ? ` · about ${finishDays} day${finishDays === 1 ? '' : 's'} at your daily pace`
                 : ''}
+              {todayTarget > 0 ? ` · read ${todayTarget} min today to stay on track` : ' · on track'}
             </Text>
           </View>
         </>

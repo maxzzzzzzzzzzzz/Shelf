@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { NarrationSettings } from './narration';
+import type { ReadingStyle } from './shelfCore';
 import type {
   ActiveSession,
   Book,
@@ -23,6 +24,8 @@ const KEYS = {
   wordCounts: 'shelf.wordCounts.v1',
   lockMessage: 'shelf.lockMessage.v1',
   narration: 'shelf.narration.v1',
+  reading: 'shelf.reading.v1',
+  touch: 'shelf.touch.v1',
 } as const;
 
 async function load<T>(key: string, fallback: T): Promise<T> {
@@ -53,6 +56,11 @@ export const storage = {
   saveCoverIndex: (index: Record<string, string>) => save(KEYS.coverIndex, index),
   loadFontScale: () => load<number>(KEYS.fontScale, 100),
   saveFontScale: (value: number) => save(KEYS.fontScale, value),
+  // The size keeps its own key: backups carry it.
+  loadReading: () => load<unknown>(KEYS.reading, null),
+  saveReading: (style: ReadingStyle) => save(KEYS.reading, style),
+  loadTouch: () => load<boolean>(KEYS.touch, true),
+  saveTouch: (on: boolean) => save(KEYS.touch, on),
   loadGoalMinutes: () => load<number>(KEYS.goalMinutes, 20),
   saveGoalMinutes: (minutes: number) => save(KEYS.goalMinutes, minutes),
   loadReminder: () =>

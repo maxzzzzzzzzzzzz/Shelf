@@ -41,24 +41,27 @@ export const VOICE_FILES: VoiceFile[] = [
 
 export const VOICE_PACK_BYTES = VOICE_FILES.reduce((sum, file) => sum + file.bytes, 0);
 
-/** Characters as described by the model's authors. */
-export const VOICE_NAMES: Record<string, string> = {
-  F5: 'Gentle (female)',
-  M5: 'Storyteller (male)',
-  F1: 'Calm (female)',
-  M4: 'Soft (male)',
-  F2: 'Bright (female)',
-  M2: 'Deep (male)',
-  F3: 'Announcer (female)',
-  M3: 'Authoritative (male)',
-  F4: 'Crisp (female)',
-  M1: 'Lively (male)',
+/** The names are Shelf's own; the characters are the model authors'. */
+const VOICE_CAST: Record<string, [name: string, character: string]> = {
+  F5: ['Clara', 'Gentle'],
+  M5: ['Edmund', 'Storyteller'],
+  F1: ['Iris', 'Calm'],
+  M4: ['Theo', 'Soft'],
+  F2: ['Poppy', 'Bright'],
+  M2: ['Magnus', 'Deep'],
+  F3: ['Vivian', 'Announcer'],
+  M3: ['Victor', 'Authoritative'],
+  F4: ['Ada', 'Crisp'],
+  M1: ['Felix', 'Lively'],
 };
-export const VOICES = Object.keys(VOICE_NAMES);
+export const VOICES = Object.keys(VOICE_CAST);
+export const voiceName = (id: string): string => VOICE_CAST[id][0];
+export const voiceCharacter = (id: string): string => VOICE_CAST[id][1];
 export const DEFAULT_VOICE = 'F5';
 export const RATES = [0.8, 0.9, 1, 1.15, 1.3, 1.5];
 
-export type NarrationSettings = { voice: string; rate: number };
+/** `page`: listen on the book's page instead of the full listening screen. */
+export type NarrationSettings = { voice: string; rate: number; page: boolean };
 
 /** Saved settings may be missing, old or hand-edited: never trust them. */
 export function normalizeNarrationSettings(value: unknown): NarrationSettings {
@@ -66,6 +69,7 @@ export function normalizeNarrationSettings(value: unknown): NarrationSettings {
   return {
     voice: VOICES.includes(String(saved.voice)) ? String(saved.voice) : DEFAULT_VOICE,
     rate: RATES.includes(Number(saved.rate)) ? Number(saved.rate) : 1,
+    page: saved.page === true,
   };
 }
 
@@ -81,13 +85,11 @@ export type Passage = { key: string; from: number; blocks: NarrationBlock[]; lan
 
 export type Span = { start: number; end: number };
 
-/** One breath-group of speech: usually a sentence. Offsets are passage-wide. */
+/** What is spoken in one go: usually a sentence. Offsets are passage-wide. */
 export type Chunk = Span & {
   spoken: string;
   sentences: Span[];
   words: Span[];
-  /** Take an audible breath before speaking. */
-  breath: boolean;
   /** Silence after the chunk, in seconds. */
   pause: number;
 };
@@ -244,27 +246,12 @@ export function planChunks(blocks: NarrationBlock[], from = 0): Chunk[] {
         spoken,
         sentences: sentences.map((s) => ({ start: block.start + s.start, end: block.start + s.end })),
         words,
-        breath: false,
         pause: pauseAfter(raw, index === groups.length - 1, Boolean(block.heading), block.start + span.end),
       });
     });
   }
 
-  const ready = startAt(chunks, from);
-  // People refill at a natural break once the air runs low: after about
-  // twenty-five words, sooner before a long sentence, never right after another.
-  let sinceBreath = 0;
-  ready.forEach((chunk, index) => {
-    const previous = ready[index - 1];
-    const atBreak = Boolean(previous && previous.pause >= 0.25);
-    const need = chunk.words.length > 22 ? 16 : 26;
-    if (atBreak && sinceBreath >= need) {
-      chunk.breath = true;
-      sinceBreath = 0;
-    }
-    sinceBreath += chunk.words.length;
-  });
-  return ready;
+  return startAt(chunks, from);
 }
 
 /** Drops what lies before `from`, preferring a sentence that starts there. */
@@ -405,68 +392,6 @@ export async function synthesize(
 }
 
 // ---------------------------------------------------------------------------
-// Breaths
-// ---------------------------------------------------------------------------
-
-/**
- * The model's own <breath> tag is unreliable: it may stay silent or say "uh"
- * at full volume. These are the vocal-tract resonances (linear prediction,
- * 22.05 kHz) of the clean breaths it does produce, measured per voice. Air
- * noise shaped by them is a breath in that voice, and no two are identical.
- */
-const BREATH_RATE = 22050;
-const BREATH_FILTERS: Record<string, number[]> = {
-  F1: [-1.4748, 0.5818, 0.276, -0.2828, 0.1787, -0.1489, 0.0351, 0.1101, -0.0619, -0.0226, -0.0023, 0.0239, -0.0198, 0.0792, 0.0207, -0.0163],
-  F2: [-1.3813, 0.6321, 0.032, -0.0474, -0.0601, 0.2003, -0.1247, -0.0897, 0.3122, -0.207, -0.0832, 0.1743, -0.0847, -0.0455, 0.1025, 0.0203],
-  F5: [-2.0052, 1.7357, -0.6368, -0.0092, -0.0887, 0.335, -0.2966, 0.2626, -0.2037, -0.0406, 0.2741, -0.2254, 0.0412, 0.0069, 0.0556, -0.0144],
-  M1: [-2.2242, 2.25, -1.1739, 0.3094, -0.0961, 0.111, -0.007, -0.052, 0.0911, -0.1329, 0.1399, -0.1129, -0.1595, 0.515, -0.4878, 0.184],
-  M2: [-1.6184, 1.2755, -0.7647, 0.4715, -0.0134, -0.2349, 0.1234, 0.0942, -0.1068, 0.1936, -0.211, 0.036, -0.1062, 0.3168, -0.2066, 0.063],
-  M5: [-1.9593, 1.7436, -0.6792, 0.1801, -0.2117, 0.2749, -0.125, 0.2915, -0.3207, 0.1299, 0.169, -0.2199, 0.0617, 0.109, -0.1437, 0.1139],
-};
-/** Voices that gave no clean breath to measure borrow the closest one. */
-const BREATH_FALLBACK: Record<string, string> = { F3: 'F1', F4: 'F5', M3: 'M2', M4: 'M5' };
-
-/** An inhale: air swells for two thirds of its length, then cuts off. */
-export function makeBreath(
-  voice: string,
-  seconds: number,
-  level: number,
-  sampleRate: number,
-  random: () => number = Math.random
-): Float32Array {
-  const filter = BREATH_FILTERS[voice] ?? BREATH_FILTERS[BREATH_FALLBACK[voice]] ?? BREATH_FILTERS.F5;
-  const count = Math.max(1, Math.round(seconds * BREATH_RATE));
-  const history = new Float64Array(filter.length);
-  const air = new Float32Array(count);
-  let flutter = 0;
-  let previous = 0;
-  let energy = 0;
-  for (let i = 0; i < count; i += 1) {
-    let value = random() * 2 - 1;
-    for (let k = 0; k < filter.length; k += 1) value -= filter[k] * history[k];
-    history.copyWithin(1, 0);
-    history[0] = value;
-    // Moving air is never perfectly steady.
-    flutter += (random() * 2 - 1 - flutter) * 0.0025;
-    const at = i / count;
-    const swell = at < 0.66 ? Math.sin((at / 0.66) * (Math.PI / 2)) ** 1.6 : Math.cos(((at - 0.66) / 0.34) * (Math.PI / 2)) ** 1.3;
-    // First difference: keeps the airiness, drops the low rumble.
-    air[i] = (value - 0.9 * previous) * swell * (1 + 5 * flutter);
-    previous = value;
-    energy += air[i] * air[i];
-  }
-  const gain = level / Math.sqrt(energy / count + 1e-12);
-  const out = new Float32Array(Math.round(seconds * sampleRate));
-  for (let i = 0; i < out.length; i += 1) {
-    const at = (i * BREATH_RATE) / sampleRate;
-    const left = Math.min(count - 1, Math.floor(at));
-    const right = Math.min(count - 1, left + 1);
-    out[i] = (air[left] + (air[right] - air[left]) * (at - left)) * gain;
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------
 // Audio -> clip with word timings
 // ---------------------------------------------------------------------------
 
@@ -589,15 +514,13 @@ function gapWeight(between: string): number {
   return 0;
 }
 
-/** Trims the model's silence, adds breath and pause, and times the words. */
+/** Trims the model's silence, adds the pause, and times the words. */
 export function renderChunk(
   audio: Float32Array,
   chunk: Chunk,
   /** The chunk's own text, as printed. */
   raw: string,
-  voice: string,
-  sampleRate: number,
-  random: () => number = Math.random
+  sampleRate: number
 ): Rendered {
   const levels = loudness(audio, sampleRate);
   const peak = Math.max(...levels);
@@ -618,22 +541,15 @@ export function renderChunk(
   const hop = Math.round(sampleRate * HOP);
   const speechStart = Math.max(0, (from - 5) * hop);
   const speechEnd = Math.min(audio.length, (to + 10) * hop);
-  const long = Math.min(1, chunk.words.length / 30);
-  const breath = chunk.breath
-    ? makeBreath(voice, 0.3 + 0.14 * long + 0.06 * random(), 10 ** ((peak - 24 + 3 * long) / 20), sampleRate, random)
-    : new Float32Array(0);
-  // Lungs are full: the tiniest hold before the first word.
-  const lead = breath.length ? breath.length + Math.round(sampleRate * 0.05) : 0;
   const speech = audio.slice(speechStart, speechEnd);
   const fade = Math.min(speech.length >> 1, Math.round(sampleRate * 0.02));
   for (let i = 0; i < fade; i += 1) {
     speech[i] *= i / fade;
     speech[speech.length - 1 - i] *= i / fade;
   }
-  const samples = new Float32Array(lead + speech.length + Math.round(chunk.pause * sampleRate));
-  samples.set(breath, 0);
-  samples.set(speech, lead);
-  const shift = (lead - speechStart) / sampleRate;
+  const samples = new Float32Array(speech.length + Math.round(chunk.pause * sampleRate));
+  samples.set(speech, 0);
+  const shift = -speechStart / sampleRate;
   return {
     samples,
     duration: samples.length / sampleRate,
@@ -690,11 +606,46 @@ export type NarrationOutput = {
   pause(): void;
   resume(): void;
   setRate(rate: number): void;
+  /** 0 to 1. */
+  setVolume(volume: number): void;
   stop(): void;
 };
 
 export type NarrationStatus = 'idle' | 'loading' | 'playing' | 'paused';
 export type NarrationState = { status: NarrationStatus; error: string | null };
+
+/** One line of the moving text: a sentence, or part of a very long one. */
+export type Line = { id: string; text: string; start: number };
+/** What is being said: lines around the voice, and the word inside `current`. */
+export type SpokenText = { lines: Line[]; current: number; wordStart: number; wordEnd: number };
+
+const LINES_BEFORE = 2;
+const LINES_AFTER = 4;
+
+/** A line split at the spoken word, without the book's own line breaks. */
+export function lineParts(line: Line, wordStart: number, wordEnd: number): [string, string, string] {
+  const tidy = (text: string) => text.replace(/\s+/g, ' ');
+  return [
+    tidy(line.text.slice(0, wordStart)),
+    tidy(line.text.slice(wordStart, wordEnd)),
+    tidy(line.text.slice(wordEnd)),
+  ];
+}
+
+export const SLEEP_MINUTES = [10, 20, 30, 45, 60];
+/** Stop after so many minutes of listening, or when the chapter ends. */
+export type SleepChoice = number | 'chapter';
+/** `left`: whole minutes still to go; null for the end of the chapter. */
+export type SleepTimer = { choice: SleepChoice; left: number | null };
+
+/** The voice sinks over the timer's last seconds instead of breaking off. */
+const FADE_SECONDS = 20;
+const FADED = 0.2;
+
+export function sleepLabel(timer: SleepTimer | null): string {
+  if (!timer) return 'Sleep timer';
+  return timer.left === null ? 'End of chapter' : `${timer.left} min left`;
+}
 
 type Entry = { passage: Passage; chunk: Chunk; clip: Promise<Clip> | null };
 
@@ -704,6 +655,17 @@ const AHEAD = 2;
 export function chunkText(passage: Passage, chunk: Chunk): string {
   const block = passage.blocks.find((b) => chunk.start >= b.start && chunk.end <= b.start + b.text.length);
   return block ? block.text.slice(chunk.start - block.start, chunk.end - block.start) : chunk.spoken;
+}
+
+function linesOf({ passage, chunk }: Entry): Line[] {
+  const block = passage.blocks.find((b) => chunk.start >= b.start && chunk.end <= b.start + b.text.length);
+  if (!block) return [{ id: `${passage.key}:${chunk.start}`, text: chunk.spoken, start: chunk.start }];
+  const spans = chunk.sentences.some((s) => s.end - s.start > MAX_CHUNK) ? [chunk] : chunk.sentences;
+  return spans.map(({ start, end }) => ({
+    id: `${passage.key}:${start}`,
+    text: block.text.slice(start - block.start, end - block.start),
+    start,
+  }));
 }
 
 /**
@@ -719,23 +681,33 @@ export class Narrator {
   private ended = false;
   private rate = 1;
   private paused = false;
+  /** Paused between two chunks: nothing is loaded that could resume. */
+  private held = false;
+  private sleep: { choice: SleepChoice; seconds: number } | null = null;
+  private spoken: SpokenText | null = null;
   private loading: Promise<void> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private source: NarrationSource;
   private output: NarrationOutput;
   private makeClip: (chunk: Chunk, passage: Passage) => Promise<Clip>;
   private onState: (state: NarrationState) => void;
+  private onText: (text: SpokenText | null) => void;
+  private onSleep: (timer: SleepTimer | null) => void;
 
   constructor(options: {
     source: NarrationSource;
     output: NarrationOutput;
     makeClip: (chunk: Chunk, passage: Passage) => Promise<Clip>;
     onState: (state: NarrationState) => void;
+    onText?: (text: SpokenText | null) => void;
+    onSleep?: (timer: SleepTimer | null) => void;
   }) {
     this.source = options.source;
     this.output = options.output;
     this.makeClip = options.makeClip;
     this.onState = options.onState;
+    this.onText = options.onText ?? (() => {});
+    this.onSleep = options.onSleep ?? (() => {});
   }
 
   /** Starts, or starts over, from what is on screen. */
@@ -746,7 +718,7 @@ export class Narrator {
 
   stop(): void {
     this.reset();
-    this.source.mark(null);
+    this.silence();
     this.set('idle');
   }
 
@@ -760,8 +732,20 @@ export class Narrator {
   resume(): void {
     if (!this.paused) return;
     this.paused = false;
+    if (this.held) {
+      this.held = false;
+      this.run(this.token);
+      return;
+    }
     this.set('playing');
     this.output.resume();
+  }
+
+  /** Counts listening time, so a pause does not use it up. */
+  setSleep(choice: SleepChoice | null): void {
+    this.sleep = choice === null ? null : { choice, seconds: choice === 'chapter' ? 0 : choice * 60 };
+    this.output.setVolume(1);
+    this.tellSleep();
   }
 
   /** The page was turned by hand: carry on from there. */
@@ -778,6 +762,7 @@ export class Narrator {
     const target = Math.max(0, Math.min(this.entries.length, this.index + delta));
     this.token += 1;
     this.paused = false;
+    this.held = false;
     this.output.stop();
     this.index = target;
     this.run(this.token);
@@ -792,10 +777,10 @@ export class Narrator {
   refresh(): void {
     if (this.state.status === 'idle') return;
     this.token += 1;
-    this.paused = false;
+    this.held = this.paused;
     this.output.stop();
     this.entries.forEach((entry) => this.drop(entry));
-    this.run(this.token);
+    if (!this.held) this.run(this.token);
   }
 
   private reset(): void {
@@ -806,7 +791,72 @@ export class Narrator {
     this.index = 0;
     this.ended = false;
     this.paused = false;
+    this.held = false;
     this.loading = null;
+  }
+
+  /** Nothing is being read any more. */
+  private silence(): void {
+    this.source.mark(null);
+    this.spoken = null;
+    this.onText(null);
+    if (this.sleep) this.setSleep(null);
+  }
+
+  private tellSleep(): void {
+    const { sleep } = this;
+    this.onSleep(
+      sleep && {
+        choice: sleep.choice,
+        left: sleep.choice === 'chapter' ? null : Math.max(1, Math.ceil(sleep.seconds / 60)),
+      }
+    );
+  }
+
+  /** `seconds` more have been heard. */
+  private countDown(seconds: number): void {
+    const { sleep } = this;
+    if (!sleep || sleep.choice === 'chapter' || sleep.seconds <= 0) return;
+    const before = Math.ceil(sleep.seconds / 60);
+    sleep.seconds -= seconds;
+    if (sleep.seconds < FADE_SECONDS) {
+      this.output.setVolume(Math.max(FADED, sleep.seconds / FADE_SECONDS));
+    }
+    if (sleep.seconds > 0 && Math.ceil(sleep.seconds / 60) !== before) this.tellSleep();
+  }
+
+  /** Between two chunks: is it time to sleep? Never in mid-sentence. */
+  private asleep(finished: Entry): boolean {
+    const { sleep } = this;
+    if (!sleep) return false;
+    if (sleep.choice !== 'chapter') return sleep.seconds <= 0;
+    return this.entries[this.index]?.passage !== finished.passage;
+  }
+
+  /** Reports the spoken word, with the lines around it. */
+  private tell(entry: Entry, word: Span): void {
+    const lines = linesOf(entry);
+    const line = lines.find((l) => word.start >= l.start && word.start < l.start + l.text.length) ?? lines[0];
+    let { spoken } = this;
+    if (spoken?.lines[spoken.current].id !== line.id) {
+      const near = this.entries
+        .slice(Math.max(0, this.index - LINES_BEFORE), this.index + LINES_AFTER + 1)
+        .flatMap(linesOf);
+      const at = near.findIndex((l) => l.id === line.id);
+      const first = Math.max(0, at - LINES_BEFORE);
+      spoken = {
+        lines: near.slice(first, at + LINES_AFTER + 1),
+        current: at - first,
+        wordStart: 0,
+        wordEnd: 0,
+      };
+    }
+    this.spoken = {
+      ...spoken,
+      wordStart: Math.max(0, word.start - line.start),
+      wordEnd: Math.max(0, word.end - line.start),
+    };
+    this.onText(this.spoken);
   }
 
   private drop(entry: Entry): void {
@@ -881,6 +931,7 @@ export class Narrator {
         }
         const entry = this.entries[this.index];
         if (!this.paused && !entry.clip) this.set('loading');
+        this.tell(entry, { start: entry.chunk.start, end: entry.chunk.start });
         const ready = this.prepare(entry, token);
         for (let i = 1; i <= AHEAD; i += 1) {
           const next = this.entries[this.index + i];
@@ -893,8 +944,15 @@ export class Narrator {
         if (token !== this.token) return;
         if (!this.paused) this.set('playing');
         let current = -1;
+        let heard = 0;
+        const hear = (seconds: number) => {
+          const now = Math.min(seconds, clip.duration);
+          if (now > heard) this.countDown((now - heard) / this.rate);
+          heard = Math.max(heard, now);
+        };
         const played = this.output.play(clip, this.rate, (seconds) => {
           if (token !== this.token) return;
+          hear(seconds);
           let at = current;
           while (at + 1 < clip.words.length && clip.words[at + 1].at <= seconds) at += 1;
           if (at === current || at < 0) return;
@@ -909,20 +967,86 @@ export class Narrator {
             wordStart: word.start,
             wordEnd: word.end,
           });
+          this.tell(entry, word);
         });
         // Pressing pause while the clip was still being prepared.
         if (this.paused) this.output.pause();
         await played;
         if (token !== this.token) return;
+        hear(clip.duration);
         this.drop(entry);
         this.index += 1;
+        if (this.asleep(entry)) {
+          this.setSleep(null);
+          this.held = true;
+          this.paused = true;
+          this.output.pause();
+          this.set('paused');
+          return;
+        }
       }
     } catch (error) {
       if (token !== this.token) return;
       this.reset();
-      this.source.mark(null);
+      this.silence();
       this.set('idle', error instanceof Error ? error.message : String(error));
     }
+  }
+}
+
+/** Lets a voice introduce itself, without touching the book being read. */
+export class VoicePreview {
+  /** The voice being prepared or heard. */
+  voice: string | null = null;
+  private token = 0;
+  private output: NarrationOutput;
+  private makeClip: (chunk: Chunk, passage: Passage, voice: string) => Promise<Clip>;
+  private onChange: (voice: string | null, error: string | null) => void;
+
+  constructor(options: {
+    output: NarrationOutput;
+    makeClip: (chunk: Chunk, passage: Passage, voice: string) => Promise<Clip>;
+    onChange: (voice: string | null, error: string | null) => void;
+  }) {
+    this.output = options.output;
+    this.makeClip = options.makeClip;
+    this.onChange = options.onChange;
+  }
+
+  async play(voice: string): Promise<void> {
+    this.stop();
+    const token = this.token;
+    this.set(voice);
+    const text = `I'm ${voiceName(voice)}. Settle in, and I'll read to you.`;
+    const passage: Passage = { key: 'preview', from: 0, blocks: [{ start: 0, text }], lang: 'en' };
+    let error: string | null = null;
+    try {
+      for (const chunk of planChunks(passage.blocks)) {
+        const clip = await this.makeClip(chunk, passage, voice);
+        try {
+          if (token !== this.token) return;
+          await this.output.play(clip, 1, () => {});
+        } finally {
+          clip.release();
+        }
+        if (token !== this.token) return;
+      }
+    } catch (e) {
+      if (token !== this.token) return;
+      error = e instanceof Error ? e.message : String(e);
+    }
+    this.set(null, error);
+  }
+
+  stop(): void {
+    this.token += 1;
+    this.output.stop();
+    if (this.voice) this.set(null);
+  }
+
+  private set(voice: string | null, error: string | null = null): void {
+    this.voice = voice;
+    this.onChange(voice, error);
   }
 }
 

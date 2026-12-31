@@ -23,6 +23,16 @@ Paste these into the Play Console declaration forms.
 > are shown only on-device; nothing is transmitted. There is no other reason for
 > querying all packages - no advertising, profiling or analytics use.
 
+## Foreground service: media playback (FOREGROUND_SERVICE_MEDIA_PLAYBACK)
+
+> Shelf reads the user's book aloud with an on-device voice. Playback starts
+> only when the user presses Listen, and continues with the screen off like any
+> audiobook. The media notification shows the book and lets the user pause. The
+> service ends when the user stops listening or the book ends.
+
+The form also asks for a short video: open a book, press Listen, lock the
+phone, and pause from the lock screen.
+
 ## Notes for the reviewer
 
 - The accessibility permission is optional: the reader, library, dictionary and

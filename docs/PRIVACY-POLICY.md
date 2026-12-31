@@ -41,6 +41,8 @@ Only the requested book or word is sent. No personal data is transmitted.
   does not read screen content, and nothing is transmitted.
 - **Installed apps list**: shown in the app picker so you can choose what to
   block. It never leaves your device.
+- **Media playback in the background** (Android): lets the voice read on while
+  the screen is off, after you press Listen.
 
 ## Children
 

@@ -292,6 +292,41 @@ var ShelfNarration = (function () {
     return { quiet: false, load: load, mark: mark, relocated: relocated };
   }
 
+  /**
+   * Words from the page on screen to the end of its chapter, for "minutes left
+   * in this chapter". Null when the contents list cannot place the chapter.
+   */
+  function chapterWordsLeft(book, contents, cfi, toc) {
+    try {
+      var doc = contents.document;
+      var here = contents.range(cfi);
+      var started = false;
+      var end = null;
+      for (var i = 0; i < toc.length; i++) {
+        var section = book.spine.get(toc[i].href);
+        if (!section) continue;
+        if (section.index < contents.sectionIndex) started = true;
+        if (section.index !== contents.sectionIndex) continue;
+        var anchor = toc[i].href.split('#')[1];
+        var target = anchor ? doc.getElementById(decodeURIComponent(anchor)) : doc.body;
+        if (!target) continue;
+        if (target === doc.body || here.comparePoint(target, 0) <= 0) started = true;
+        else if (!end || target.compareDocumentPosition(end) & 4) end = target;
+      }
+      if (!started) return null;
+      var rest = doc.createRange();
+      rest.selectNodeContents(doc.body);
+      rest.setStart(here.startContainer, here.startOffset);
+      var footer = doc.getElementById('pg-footer');
+      if (end) rest.setEndBefore(end);
+      else if (footer && here.comparePoint(footer, 0) > 0) rest.setEndBefore(footer);
+      var words = rest.toString().match(/\S+/g);
+      return words ? words.length : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   // --------------------------------------------------------------------- PDF
   /** Narration source for a pdf.js document; a passage is one page. */
   function pdfSource(options) {
@@ -477,5 +512,5 @@ var ShelfNarration = (function () {
     };
   }
 
-  return { collect: collect, toRange: toRange, createPainter: createPainter, epubSource: epubSource, pdfSource: pdfSource, textSource: textSource, serve: serve };
+  return { collect: collect, toRange: toRange, createPainter: createPainter, epubSource: epubSource, pdfSource: pdfSource, textSource: textSource, serve: serve, chapterWordsLeft: chapterWordsLeft };
 })();

@@ -2,20 +2,28 @@ import { useKeepAwake } from 'expo-keep-awake';
 import { useLocalSearchParams, usePreventRemove, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  Animated,
   AppState,
+  BackHandler,
   Platform,
   Pressable,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Text, TextInput } from '@/components/Type';
+import { SERIF } from '@/components/BookCover';
+import { useBookFlight } from '@/components/BookFlight';
 import { EpubReader } from '@/components/EpubReader';
+import { Breath, SessionEnd } from '@/components/FocusRitual';
+import { Icon } from '@/components/Icon';
+import { ListenScreen } from '@/components/ListenScreen';
 import { NarrationBar } from '@/components/NarrationBar';
 import { PdfReader } from '@/components/PdfReader';
+import { ReadingSheet } from '@/components/ReadingPanel';
 import { TextReader } from '@/components/TextReader';
 import {
   endNativeBlock,
@@ -25,16 +33,23 @@ import {
   openAccessibilitySettings,
   startNativeBlock,
 } from '@/lib/blocker';
-import { ensureBookFile, getBook, getBookWordCount, makeId } from '@/lib/library';
+import { ensureBookFile, getBook, getBookWordCount, getCoverUri, makeId } from '@/lib/library';
 import { loadLockMode, hashPasscode } from '@/lib/lock';
 import { renderLockMessage } from '@/lib/lockMessage';
-import { clampFontScale } from '@/lib/reading';
 import { formatClock, parsePlannedMinutes, remainingSeconds, secondsRead } from '@/lib/session';
+import {
+  createPageCounter,
+  sessionHighlight,
+  sessionSummary,
+  SUMMARY_SECONDS,
+} from '@/lib/shelfCore';
+import { loadReaderState } from '@/lib/readerState';
 import { sessionSpeed } from '@/lib/speed';
 import { storage } from '@/lib/storage';
 import { useTheme } from '@/lib/theme';
 import type { Book, ReaderLocation, SessionRecord } from '@/lib/types';
 import type { Palette } from '@/lib/theme';
+import { feelPageTurn, feelSessionEnd } from '@/lib/touch';
 import { useNarration } from '@/lib/useNarration';
 
 function KeepAwake() {
@@ -61,21 +76,8 @@ export default function ReaderScreen() {
   const [initialLocation, setInitialLocation] = useState<string | null>(null);
   const [initialPercent, setInitialPercent] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [fontScale, setFontScale] = useState(100);
-
-  // Font size is a reading preference, not per-book state: remember it across
-  // books and launches instead of resetting to 100% every time.
-  useEffect(() => {
-    storage.loadFontScale().then((saved) => {
-      setFontScale(clampFontScale(saved));
-    });
-  }, []);
-
-  const changeFontScale = (delta: number) => {
-    const next = clampFontScale(fontScale + delta);
-    setFontScale(next);
-    storage.saveFontScale(next);
-  };
+  const [readingOpen, setReadingOpen] = useState(false);
+  const closeReading = useCallback(() => setReadingOpen(false), []);
 
   // Time left always comes from the persisted session below, never from a
   // route param - a deep link must not be able to shorten a session.
@@ -86,6 +88,10 @@ export default function ReaderScreen() {
   const [paused, setPaused] = useState(false);
   const [interruptions, setInterruptions] = useState(0);
   const [finished, setFinished] = useState(false);
+  // The ritual: a breath before the first page, a look back after the last.
+  const [breathing, setBreathing] = useState(false);
+  const [summary, setSummary] = useState<ReturnType<typeof sessionSummary> | null>(null);
+  const [lookedBack, setLookedBack] = useState(false);
   const [allowLeave, setAllowLeave] = useState(false);
   const [lockedIn, setLockedIn] = useState(hintMinutes === 0);
   const [accessibilityOn, setAccessibilityOn] = useState(() => isAccessibilityEnabled());
@@ -105,6 +111,8 @@ export default function ReaderScreen() {
   // Speed sampling: where the session started and how long the book is.
   const startPercentRef = useRef<number | null>(null);
   const totalWordsRef = useRef(0);
+  const pagesRef = useRef(createPageCounter());
+  const sessionStartRef = useRef(0);
   const lockedInRef = useRef(lockedIn);
 
   useEffect(() => {
@@ -120,9 +128,11 @@ export default function ReaderScreen() {
 
   useEffect(() => {
     lockedInRef.current = lockedIn;
+    if (lockedIn && !sessionStartRef.current) sessionStartRef.current = Date.now();
     // A resumed session may already have a location before the first turn.
     if (lockedIn && startPercentRef.current === null && lastLocation.current) {
       startPercentRef.current = lastLocation.current.percent;
+      pagesRef.current.visit(lastLocation.current.cfi);
     }
   }, [lockedIn]);
 
@@ -201,6 +211,7 @@ export default function ReaderScreen() {
       location: location.cfi,
       percent: location.percent,
       updatedAt: Date.now(),
+      chapterWords: location.chapterWords ?? null,
     };
     await storage.saveProgress(all);
   }, []);
@@ -239,8 +250,27 @@ export default function ReaderScreen() {
       };
       const sessions = await storage.loadSessions();
       await storage.saveSessions([record, ...sessions]);
+      return record;
     },
     [interruptions, sessionMinutes]
+  );
+
+  const lookBack = useCallback(
+    async (seconds: number, words: number | undefined, blocked: number) => {
+      const { highlights } = await loadReaderState(id);
+      setSummary(
+        sessionSummary({
+          seconds,
+          words,
+          blocked,
+          breaks: interruptions,
+          // Text files and PDFs scroll: there are no pages to count.
+          pages: (bookRef.current?.format ?? 'epub') === 'epub' ? pagesRef.current.turned() : 0,
+          highlight: sessionHighlight(highlights, sessionStartRef.current),
+        })
+      );
+    },
+    [id, interruptions]
   );
 
   // Completing the session is an event fired by the clock, not something
@@ -250,11 +280,17 @@ export default function ReaderScreen() {
     if (finishedRef.current) return;
     finishedRef.current = true;
     setFinished(true);
+    feelSessionEnd();
+    setReadingOpen(false);
+    setEndModalVisible(false);
+    const blocked = getBlockedCount();
     endNativeBlock();
-    saveSession(sessionMinutes * 60, true);
+    saveSession(sessionMinutes * 60, true)
+      .catch(() => undefined)
+      .then((record) => lookBack(sessionMinutes * 60, record?.wordsRead, blocked));
     persistProgress();
     storage.saveActiveSession(null);
-  }, [sessionMinutes, saveSession, persistProgress]);
+  }, [sessionMinutes, saveSession, persistProgress, lookBack]);
 
   // Countdown driven by a wall-clock deadline so throttled timers can't drift.
   useEffect(() => {
@@ -377,12 +413,22 @@ export default function ReaderScreen() {
     }
     if (finishedRef.current) return;
     finishedRef.current = true;
-    await saveSession(secondsRead(sessionMinutes, remaining), false);
+    const seconds = secondsRead(sessionMinutes, remaining);
+    const blocked = getBlockedCount();
+    const record = await saveSession(seconds, false);
     await persistProgress();
     await storage.saveActiveSession(null);
     setEndModalVisible(false);
-    setAllowLeave(true);
-  }, [cooldown, endPasscode, sessionMinutes, remaining, saveSession, persistProgress]);
+    if (seconds < SUMMARY_SECONDS) {
+      setAllowLeave(true);
+      return;
+    }
+    // The summary's own button leaves from here.
+    repeatRef.current = null;
+    setFinished(true);
+    endNativeBlock();
+    await lookBack(seconds, record?.wordsRead, blocked);
+  }, [cooldown, endPasscode, sessionMinutes, remaining, saveSession, persistProgress, lookBack]);
 
   useEffect(() => {
     if (!allowLeave) return;
@@ -395,28 +441,146 @@ export default function ReaderScreen() {
   }, [allowLeave, router]);
 
   // Read aloud. The voice falls silent whenever something covers the page.
-  const { state: speech, settings: speechSettings, host, controls, attached } = useNarration();
-  const [listening, setListening] = useState(false);
-  const covered = finished || endModalVisible || (isSession && (paused || !lockedIn));
+  const [coverUri, setCoverUri] = useState<string>();
   useEffect(() => {
-    if (covered) controls.pause();
+    if (!book) return;
+    let active = true;
+    getCoverUri(book).then((uri) => {
+      if (active) setCoverUri(uri ?? undefined);
+    });
+    return () => {
+      active = false;
+    };
+  }, [book]);
+  const nowPlaying = useMemo(
+    () => ({
+      title: book?.title ?? 'Shelf',
+      artist: book?.author,
+      albumTitle: 'Read by an AI voice',
+      artworkUrl: coverUri,
+    }),
+    [book, coverUri]
+  );
+  const {
+    state: speech,
+    settings: speechSettings,
+    sleep,
+    preview,
+    spoken,
+    host,
+    controls,
+    attached,
+  } = useNarration({ nowPlaying, onlyInApp: isSession && !finished });
+  const [listening, setListening] = useState(false);
+  const [voiceStarted, setVoiceStarted] = useState(false);
+  const onVoiceStart = useCallback(() => setVoiceStarted(true), []);
+  const onListenScreen = listening && voiceStarted && !speechSettings.page && Boolean(book);
+  const showPage = useCallback(() => controls.change({ page: true }), [controls]);
+  const covered =
+    breathing ||
+    (finished && !lookedBack) ||
+    endModalVisible ||
+    (isSession && (paused || !lockedIn));
+  useEffect(() => {
+    if (!covered) return;
+    controls.stopPreview();
+    controls.pause();
   }, [covered, controls]);
   const toggleListening = () => {
     if (listening) controls.stop();
+    setVoiceStarted(false);
     setListening(!listening);
   };
 
-  const handleBack = useCallback(() => {
-    router.back();
-  }, [router]);
+  // During a session there is nothing but the page. The controls wait above
+  // it; with a player on screen or a screen reader they simply stay.
+  const [screenReader, setScreenReader] = useState(false);
+  useEffect(() => {
+    // Browsers cannot tell, and always answer yes.
+    if (Platform.OS === 'web') return;
+    let active = true;
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((on) => active && setScreenReader(on))
+      .catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener('screenReaderChanged', setScreenReader);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+  const inRoom = isSession && !finished && !listening && !screenReader && !loadError;
+  const [controlsShown, setControlsShown] = useState(true);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showControls = useCallback((ms = 4000) => {
+    setControlsShown(true);
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setControlsShown(false), ms);
+  }, []);
+  useEffect(
+    () => () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    },
+    []
+  );
+  // Show where they are before they step back.
+  const settledIn = inRoom && lockedIn && !breathing;
+  useEffect(() => {
+    if (!settledIn) return;
+    const timer = setTimeout(() => setControlsShown(false), 3200);
+    return () => clearTimeout(timer);
+  }, [settledIn]);
+  const barHidden = inRoom && !controlsShown;
+  const [barShift] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    Animated.timing(barShift, {
+      toValue: barHidden ? 1 : 0,
+      duration: 420,
+      useNativeDriver: true,
+    }).start();
+  }, [barHidden, barShift]);
+  const room = inRoom ? (barHidden ? ('quiet' as const) : ('controls' as const)) : undefined;
+  const pageColor = book?.format === 'pdf' ? '#3a352d' : colors.paper;
+
+  // The book flies back to the shelf - unless a session still holds it here.
+  const { ready, close } = useBookFlight();
+  const held = isSession && !finished && !allowLeave;
+  const handleBack = useCallback(async () => {
+    if (held) {
+      router.back();
+      return;
+    }
+    // The shelf reads this the moment it appears.
+    await persistProgress().catch(() => {});
+    close(id, () => router.back());
+  }, [held, router, persistProgress, close, id]);
+
+  useEffect(() => {
+    if (held || Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBack();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [held, handleBack]);
+
+  // An error or the lock-in card is also something to show.
+  const settled = Boolean(loadError) || (isSession && sessionReady && !lockedIn);
+  useEffect(() => {
+    if (settled) ready();
+  }, [settled, ready]);
 
   const handleLocation = useCallback((location: ReaderLocation) => {
     lastLocation.current = location;
+    ready();
+    if (lockedInRef.current && !finishedRef.current) {
+      pagesRef.current.visit(location.cfi, location.turned !== false);
+    }
+    if (location.byHand) feelPageTurn();
     // The first location after the session starts marks its starting point.
     if (lockedInRef.current && startPercentRef.current === null) {
       startPercentRef.current = location.percent;
     }
-  }, []);
+  }, [ready]);
 
   const handleWordCount = useCallback(
     (words: number) => {
@@ -431,105 +595,156 @@ export default function ReaderScreen() {
     [id]
   );
 
+  const endBreath = useCallback(() => setBreathing(false), []);
+
   return (
     <View style={styles.container}>
-      {(isSession && !finished) || speech.status === 'playing' ? <KeepAwake /> : null}
-      <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-        <Pressable
-          onPress={handleBack}
-          hitSlop={12}
-          style={styles.backButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
+      {(isSession && !finished) || (speech.status === 'playing' && !sleep) ? <KeepAwake /> : null}
+      <View
+        style={[styles.page, inRoom && { paddingTop: insets.top + EDGE, backgroundColor: pageColor }]}
+        accessibilityElementsHidden={onListenScreen}
+        importantForAccessibility={onListenScreen ? 'no-hide-descendants' : 'auto'}
+      >
+        {barHidden ? (
+          <Pressable
+            style={[styles.edge, { height: insets.top + EDGE + 6 }]}
+            onPress={() => showControls()}
+            accessibilityRole="button"
+            accessibilityLabel="Show the controls"
+          >
+            <View style={styles.edgeMark} />
+          </Pressable>
+        ) : null}
+        <Animated.View
+          style={[
+            styles.topBar,
+            { paddingTop: insets.top + 8 },
+            inRoom && styles.topBarFloating,
+            {
+              opacity: barShift.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+              transform: [
+                {
+                  translateY: barShift.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, -(insets.top + 60)],
+                  }),
+                },
+              ],
+            },
+          ]}
+          pointerEvents={barHidden ? 'none' : 'auto'}
+          onTouchStart={inRoom ? () => showControls(5000) : undefined}
         >
-          <Text style={styles.backIcon}>‹</Text>
-        </Pressable>
-        <Text style={styles.title} numberOfLines={1}>
-          {book?.title ?? 'Reading'}
-        </Text>
-        {attached || Platform.OS === 'web' ? (
           <Pressable
-            onPress={toggleListening}
-            hitSlop={8}
+            onPress={handleBack}
+            hitSlop={12}
+            style={styles.backButton}
             accessibilityRole="button"
-            accessibilityState={{ expanded: listening }}
-            accessibilityLabel="Listen to this book"
+            accessibilityLabel="Back"
           >
-            <Text style={[styles.fontButton, listening && styles.listenActive]}>Listen</Text>
+            <Icon name="left" color={colors.text} size={26} />
           </Pressable>
-        ) : null}
-        <View style={styles.fontControls}>
-          <Pressable
-            onPress={() => changeFontScale(-10)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Decrease font size"
-          >
-            <Text style={styles.fontButton}>A−</Text>
-          </Pressable>
-          <Pressable
-            onPress={() => changeFontScale(10)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Increase font size"
-          >
-            <Text style={styles.fontButton}>A+</Text>
-          </Pressable>
-        </View>
-        {isSession ? (
-          <Text style={[styles.timer, paused && styles.timerPaused]}>
-            {blockedCount > 0 ? `${blockedCount} blocked · ` : ''}
-            {formatClock(remaining)}
+          <Text style={styles.title} numberOfLines={1}>
+            {book?.title ?? 'Reading'}
           </Text>
+          {attached || Platform.OS === 'web' ? (
+            <Pressable
+              onPress={toggleListening}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: listening }}
+              accessibilityLabel="Listen to this book"
+            >
+              <Text style={[styles.fontButton, listening && styles.listenActive]}>Listen</Text>
+            </Pressable>
+          ) : null}
+          {book && book.format !== 'pdf' ? (
+            <Pressable
+              onPress={() => setReadingOpen(true)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Text and page"
+            >
+              <Text style={styles.typeButton}>Aa</Text>
+            </Pressable>
+          ) : null}
+          {isSession && !finished ? (
+            <Text style={[styles.timer, paused && styles.timerPaused]}>
+              {blockedCount > 0 ? `${blockedCount} blocked · ` : ''}
+              {formatClock(remaining)}
+            </Text>
+          ) : null}
+        </Animated.View>
+
+        {listening ? (
+          <NarrationBar
+            state={speech}
+            settings={speechSettings}
+            controls={controls}
+            onStart={onVoiceStart}
+            onExpand={() => controls.change({ page: false })}
+            onClose={toggleListening}
+          />
         ) : null}
+
+        {fileUri ? (
+          (book?.format ?? 'epub') === 'pdf' ? (
+            <PdfReader
+              fileUri={fileUri}
+              initialPercent={initialPercent}
+              onLocation={handleLocation}
+              onWordCount={handleWordCount}
+              narration={host}
+              room={room}
+            />
+          ) : (book?.format ?? 'epub') === 'txt' ? (
+            <TextReader
+              fileUri={fileUri}
+              initialPercent={initialPercent}
+              onLocation={handleLocation}
+              narration={host}
+              room={room}
+            />
+          ) : (
+            <EpubReader
+              bookId={id}
+              fileUri={fileUri}
+              initialLocation={initialLocation}
+              onLocation={handleLocation}
+              narration={host}
+              room={room}
+            />
+          )
+        ) : loadError ? (
+          <View style={styles.center}>
+            <Text style={styles.errorText}>{loadError}</Text>
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={styles.loadingText}>Opening {book?.title ?? 'book'}…</Text>
+          </View>
+        )}
+
       </View>
 
-      {listening ? (
-        <NarrationBar
+      {readingOpen ? <ReadingSheet onClose={closeReading} /> : null}
+
+      {onListenScreen && book ? (
+        <ListenScreen
+          book={book}
+          coverUri={coverUri}
           state={speech}
           settings={speechSettings}
+          sleep={sleep}
+          preview={preview}
+          spoken={spoken}
           controls={controls}
-          onClose={toggleListening}
+          chapters={(book.format ?? 'epub') === 'epub'}
+          clock={isSession && !finished ? formatClock(remaining) : undefined}
+          onClose={showPage}
         />
       ) : null}
-
-      {fileUri ? (
-        (book?.format ?? 'epub') === 'pdf' ? (
-          <PdfReader
-            fileUri={fileUri}
-            initialPercent={initialPercent}
-            onLocation={handleLocation}
-            onWordCount={handleWordCount}
-            narration={host}
-          />
-        ) : (book?.format ?? 'epub') === 'txt' ? (
-          <TextReader
-            fileUri={fileUri}
-            fontScale={fontScale}
-            initialPercent={initialPercent}
-            onLocation={handleLocation}
-            narration={host}
-          />
-        ) : (
-          <EpubReader
-            bookId={id}
-            fileUri={fileUri}
-            initialLocation={initialLocation}
-            fontScale={fontScale}
-            onLocation={handleLocation}
-            narration={host}
-          />
-        )
-      ) : loadError ? (
-        <View style={styles.center}>
-          <Text style={styles.errorText}>{loadError}</Text>
-        </View>
-      ) : (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={styles.loadingText}>Opening {book?.title ?? 'book'}…</Text>
-        </View>
-      )}
 
       {isSession && !lockedIn && !finished ? (
         <View style={styles.overlay}>
@@ -586,7 +801,10 @@ export default function ReaderScreen() {
                 !accessibilityOn &&
                 styles.primaryButtonDisabled,
             ]}
-            onPress={() => setLockedIn(true)}
+            onPress={() => {
+              setLockedIn(true);
+              setBreathing(true);
+            }}
             disabled={
               Platform.OS === 'android' && isNativeBlockAvailable() && !accessibilityOn
             }
@@ -597,6 +815,10 @@ export default function ReaderScreen() {
             <Text style={styles.ghostButtonText}>Not now</Text>
           </Pressable>
         </View>
+      ) : null}
+
+      {breathing && !paused && !finished ? (
+        <Breath message={commitmentMessage} onDone={endBreath} />
       ) : null}
 
       {isSession && paused && !finished ? (
@@ -661,27 +883,26 @@ export default function ReaderScreen() {
         </View>
       ) : null}
 
-      {finished ? (
-        <View style={styles.overlay}>
-          <Text style={styles.overlayKicker}>SESSION COMPLETE</Text>
-          <Text style={styles.overlayTitle}>{sessionMinutes} minutes of reading</Text>
-          <Text style={styles.overlayBody}>
-            {interruptions === 0
-              ? 'Zero interruptions. Beautiful.'
-              : `${interruptions} interruption${interruptions === 1 ? '' : 's'} - still finished.`}
-          </Text>
-          <Pressable style={styles.primaryButton} onPress={handleBack}>
-            <Text style={styles.primaryButtonText}>Back to shelf</Text>
-          </Pressable>
-        </View>
+      {finished && summary && !lookedBack && book ? (
+        <SessionEnd
+          book={book}
+          coverUri={coverUri}
+          summary={summary}
+          onLeave={handleBack}
+          onKeepReading={() => setLookedBack(true)}
+        />
       ) : null}
     </View>
   );
 }
 
+/** Room above the page in a session: tap it for the controls. */
+const EDGE = 26;
+
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
+  page: { flex: 1 },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -690,12 +911,23 @@ const makeStyles = (colors: Palette) =>
     backgroundColor: colors.bg,
     gap: 12,
   },
+  topBarFloating: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 3, elevation: 6 },
+  edge: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 2,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: 13,
+  },
+  edgeMark: { width: 34, height: 3, borderRadius: 2, backgroundColor: colors.muted, opacity: 0.35 },
   backButton: { width: 28 },
-  backIcon: { color: colors.text, fontSize: 30, lineHeight: 32, marginTop: -4 },
   title: { flex: 1, color: colors.text, fontSize: 15, fontWeight: '600' },
   timer: { color: colors.accent, fontSize: 15, fontWeight: '700', fontVariant: ['tabular-nums'] },
   timerPaused: { color: colors.danger },
-  fontControls: { flexDirection: 'row', gap: 14 },
+  typeButton: { color: colors.muted, fontFamily: SERIF, fontSize: 18, lineHeight: 26 },
   fontButton: { color: colors.muted, fontSize: 15, fontWeight: '700' },
   listenActive: { color: colors.accent },
   center: {
@@ -706,7 +938,7 @@ const makeStyles = (colors: Palette) =>
     padding: 24,
     gap: 12,
   },
-  loadingText: { color: colors.muted, fontSize: 13 },
+  loadingText: { color: colors.ink, opacity: 0.7, fontSize: 13 },
   errorText: { color: colors.danger, fontSize: 14, textAlign: 'center' },
   overlay: {
     position: 'absolute',

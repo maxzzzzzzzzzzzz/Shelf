@@ -1,16 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackLabel, Icon } from '@/components/Icon';
+import { Text, TextInput } from '@/components/Type';
 import { getInstalledApps, isNativeBlockAvailable, type InstalledApp } from '@/lib/blocker';
 import {
   hashPasscode,
@@ -102,7 +96,7 @@ export default function LockSettingsScreen() {
       >
         <View style={styles.headerRow}>
           <Pressable onPress={() => router.back()} hitSlop={12}>
-            <Text style={styles.back}>‹ Back</Text>
+            <BackLabel />
           </Pressable>
           <Text style={styles.heading}>Lock settings</Text>
         </View>
@@ -175,7 +169,7 @@ export default function LockSettingsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <Text style={styles.back}>‹ Back</Text>
+          <BackLabel />
         </Pressable>
         <Text style={styles.heading}>Lock settings</Text>
       </View>
@@ -230,7 +224,7 @@ export default function LockSettingsScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Stop keeping ${appName(packageName)} open during sessions`}
                 >
-                  <Text style={styles.remove}>✕</Text>
+                  <Icon name="close" color={colors.muted} size={18} />
                 </Pressable>
               </View>
             ))
@@ -243,7 +237,7 @@ export default function LockSettingsScreen() {
             }}
           >
             <Text style={styles.addKeptText}>
-              {addingKept ? 'Close' : '＋ Keep another app'}
+              {addingKept ? 'Close' : 'Keep another app'}
             </Text>
           </Pressable>
 
@@ -271,7 +265,7 @@ export default function LockSettingsScreen() {
                       {app.packageName}
                     </Text>
                   </View>
-                  <Text style={styles.addPlus}>＋</Text>
+                  <Icon name="plus" color={colors.accent} />
                 </Pressable>
               ))}
             </>
@@ -300,7 +294,7 @@ export default function LockSettingsScreen() {
                 accessibilityLabel={`Block ${app.name} during sessions`}
               >
                 <View style={[styles.checkbox, checked && styles.checkboxChecked]}>
-                  {checked ? <Text style={styles.checkmark}>✓</Text> : null}
+                  {checked ? <Icon name="check" color={colors.bg} size={16} /> : null}
                 </View>
                 <View style={styles.appInfo}>
                   <Text style={styles.appName}>{app.name}</Text>
@@ -350,7 +344,6 @@ const makeStyles = (colors: Palette) =>
     container: { flex: 1, backgroundColor: colors.bg },
     content: { paddingHorizontal: 20 },
     headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
-    back: { color: colors.muted, fontSize: 15, fontWeight: '600' },
     heading: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
     noticeCard: { backgroundColor: colors.accentSoft, borderRadius: 14, padding: 14, marginBottom: 14 },
     noticeTitle: { color: colors.accent, fontWeight: '700', fontSize: 13, marginBottom: 4 },
@@ -403,8 +396,6 @@ const makeStyles = (colors: Palette) =>
     appInfo: { flex: 1, minWidth: 0 },
     appName: { color: colors.text, fontSize: 14, fontWeight: '600' },
     appPackage: { color: colors.muted, fontSize: 11, marginTop: 1 },
-    remove: { color: colors.muted, fontSize: 14 },
-    addPlus: { color: colors.accent, fontSize: 16, fontWeight: '700' },
     addKeptButton: {
       borderWidth: 1,
       borderStyle: 'dashed',
@@ -425,7 +416,6 @@ const makeStyles = (colors: Palette) =>
       justifyContent: 'center',
     },
     checkboxChecked: { backgroundColor: colors.accent, borderColor: colors.accent },
-    checkmark: { color: colors.bg, fontWeight: '800', fontSize: 12 },
     passCard: {
       backgroundColor: colors.card,
       borderWidth: 1,

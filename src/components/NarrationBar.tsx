@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 
+import { Icon } from '@/components/Icon';
+import { Text } from '@/components/Type';
 import {
   RATES,
   VOICES,
   VOICE_LICENSE_URL,
-  VOICE_NAMES,
   VOICE_PACK_BYTES,
+  voiceCharacter,
+  voiceName,
   type NarrationSettings,
   type NarrationState,
 } from '@/lib/narration';
@@ -24,6 +27,9 @@ type Props = {
   state: NarrationState;
   settings: NarrationSettings;
   controls: NarrationControls;
+  /** The voice is installed and has started. Must not change between renders. */
+  onStart: () => void;
+  onExpand: () => void;
   onClose: () => void;
 };
 
@@ -36,7 +42,7 @@ const STATUS = {
 
 const after = <T,>(list: T[], value: T) => list[(list.indexOf(value) + 1) % list.length];
 
-export function NarrationBar({ state, settings, controls, onClose }: Props) {
+export function NarrationBar({ state, settings, controls, onStart, onExpand, onClose }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [ready, setReady] = useState(isVoiceReady);
@@ -45,8 +51,10 @@ export function NarrationBar({ state, settings, controls, onClose }: Props) {
 
   // Opening the bar with the voice in place starts reading right away.
   useEffect(() => {
-    if (ready) controls.start();
-  }, [ready, controls]);
+    if (!ready) return;
+    controls.start();
+    onStart();
+  }, [ready, controls, onStart]);
 
   const startDownload = async () => {
     setError(null);
@@ -64,7 +72,7 @@ export function NarrationBar({ state, settings, controls, onClose }: Props) {
 
   const closeButton = (
     <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Stop listening">
-      <Text style={styles.close}>✕</Text>
+      <Icon name="close" color={colors.muted} size={18} />
     </Pressable>
   );
 
@@ -111,7 +119,7 @@ export function NarrationBar({ state, settings, controls, onClose }: Props) {
     else if (state.status === 'paused') controls.resume();
     else controls.start();
   };
-  const voiceName = VOICE_NAMES[settings.voice];
+  const voice = `${voiceName(settings.voice)} · ${voiceCharacter(settings.voice)}`;
 
   return (
     <View style={styles.bar}>
@@ -150,9 +158,9 @@ export function NarrationBar({ state, settings, controls, onClose }: Props) {
           style={[styles.option, styles.grow]}
           onPress={() => controls.change({ voice: after(VOICES, settings.voice) })}
           accessibilityRole="button"
-          accessibilityLabel={`AI voice: ${voiceName}. Tap for the next voice`}
+          accessibilityLabel={`AI voice: ${voice}. Tap for the next voice`}
         >
-          <Text style={styles.optionText}>AI voice: {voiceName}</Text>
+          <Text style={styles.optionText}>AI voice: {voice}</Text>
         </Pressable>
         <Pressable
           style={styles.option}
@@ -161,6 +169,14 @@ export function NarrationBar({ state, settings, controls, onClose }: Props) {
           accessibilityLabel={`Speed ${settings.rate} times. Tap to change`}
         >
           <Text style={styles.optionText}>{settings.rate}×</Text>
+        </Pressable>
+        <Pressable
+          style={styles.option}
+          onPress={onExpand}
+          accessibilityRole="button"
+          accessibilityLabel="Open the listening screen"
+        >
+          <Text style={styles.optionText}>Full screen</Text>
         </Pressable>
       </View>
     </View>
@@ -182,7 +198,6 @@ const makeStyles = (colors: Palette) =>
     grow: { flex: 1 },
     info: { color: colors.muted, fontSize: 12, lineHeight: 17 },
     error: { color: colors.danger, fontSize: 12, lineHeight: 17 },
-    close: { color: colors.muted, fontSize: 16, padding: 4 },
     primary: {
       backgroundColor: colors.accent,
       borderRadius: 11,

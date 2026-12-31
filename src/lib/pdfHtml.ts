@@ -1,4 +1,5 @@
 import { NARRATION_PAGE_SOURCE } from './narrationPageSource.ts';
+import { iconSvg } from './shelfCore.ts';
 
 /**
  * The PDF reader document.
@@ -31,7 +32,10 @@ const TEMPLATE = `<!DOCTYPE html>
     position: fixed; top: 10px; right: 10px; z-index: 30;
     width: 40px; height: 40px; border-radius: 20px; border: none;
     background: rgba(20,17,13,0.78); color: #f2ead9; font-size: 18px;
+    transition: opacity 0.5s ease;
   }
+  body[data-room] #searchToggle { top: 44px; }
+  body[data-room='quiet'] #searchToggle { opacity: 0; pointer-events: none; }
   #searchPanel {
     position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 40;
     background: rgba(20,17,13,0.97); display: flex; flex-direction: column;
@@ -56,13 +60,25 @@ const TEMPLATE = `<!DOCTYPE html>
 <script>__NARRATION_JS__</script>
 </head>
 <body>
+<script>
+  window.__setRoom = function (room) {
+    if (room) document.body.dataset.room = room;
+    else delete document.body.dataset.room;
+  };
+  window.addEventListener('message', function (event) {
+    try {
+      var data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
+      if (data && data.type === 'room') window.__setRoom(data.value);
+    } catch (e) {}
+  });
+</script>
 <div id="pages"></div>
 <div id="status">Opening document…</div>
-<button id="searchToggle" aria-label="Search this PDF">⌕</button>
+<button id="searchToggle" aria-label="Search this PDF">${iconSvg('search')}</button>
 <div id="searchPanel" class="hidden">
   <div class="searchHeader">
     <input id="searchInput" type="search" placeholder="Search this PDF" />
-    <button id="searchClose" aria-label="Close search">✕</button>
+    <button id="searchClose" aria-label="Close search">${iconSvg('close')}</button>
   </div>
   <div id="searchStatus"></div>
   <div id="searchResults"></div>

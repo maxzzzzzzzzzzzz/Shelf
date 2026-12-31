@@ -165,7 +165,8 @@ async function exportBackup(localData = {}) {
       progress[key.replace('progress:', '')] = {
         location: entry.cfi ?? null,
         percent: Number(entry.percent) || 0,
-        updatedAt: Date.now(),
+        updatedAt: Number(entry.updatedAt) || Date.now(),
+        chapterWords: entry.chapterWords ?? null,
       };
     } catch {}
   }
@@ -276,7 +277,12 @@ async function importBackup() {
         progress: Object.fromEntries(
           Object.entries(payload.progress || {}).map(([bookId, entry]) => [
             `progress:${bookId}`,
-            JSON.stringify({ cfi: entry?.location ?? null, percent: entry?.percent ?? 0 }),
+            JSON.stringify({
+              cfi: entry?.location ?? null,
+              percent: entry?.percent ?? 0,
+              updatedAt: entry?.updatedAt,
+              chapterWords: entry?.chapterWords,
+            }),
           ])
         ),
         bookStates: Object.fromEntries(
@@ -862,6 +868,7 @@ function stopSession(notify, { record = true } = {}) {
   session = null;
   clearPersistedSession();
   if (notify) mainWindow?.webContents.send('session:done', entry);
+  return entry;
 }
 
 function checkReminder() {
@@ -1077,8 +1084,7 @@ app.whenReady().then(() => {
     if (passcodeHash && hashPasscode(passcode ?? '') !== passcodeHash) {
       return { ok: false, error: 'Wrong passcode' };
     }
-    stopSession(false);
-    return { ok: true };
+    return { ok: true, summary: stopSession(false) };
   });
   ipcMain.handle('session:status', () =>
     session

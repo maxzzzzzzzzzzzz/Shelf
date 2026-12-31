@@ -1,13 +1,16 @@
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
+import { Text } from '@/components/Type';
 import { lookupWord } from '@/lib/dictionary';
 import { createRemoteSource, type Passage, type RemoteSource } from '@/lib/narration';
 import { buildHtml, emptyBookState, jsonForScript, type ReaderBookState } from '@/lib/readerHtml';
+import { loadPageFonts } from '@/lib/pageFonts';
 import { loadReaderState, saveReaderState } from '@/lib/readerState';
+import type { FocusRoom } from '@/lib/shelfCore';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
 import type { NarrationHost } from '@/lib/useNarration';
@@ -16,13 +19,13 @@ type Props = {
   bookId: string;
   fileUri: string;
   initialLocation: string | null;
-  fontScale: number;
   onLocation: (location: ReaderLocation) => void;
   narration?: NarrationHost;
+  room?: FocusRoom;
 };
 
-export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLocation, narration }: Props) {
-  const { colors } = useTheme();
+export function EpubReader({ bookId, fileUri, initialLocation, onLocation, narration, room }: Props) {
+  const { colors, look } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +38,7 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
   const initialLocationRef = useRef(initialLocation);
   const onLocationRef = useRef(onLocation);
   const paletteRef = useRef(colors);
+  const lookRef = useRef(look);
 
   // Keep the latest values without mutating a ref during render.
   useEffect(() => {
@@ -43,7 +47,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
 
   useEffect(() => {
     paletteRef.current = colors;
-  }, [colors]);
+    lookRef.current = look;
+  }, [colors, look]);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,6 +65,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
           new File(jszipUri).text(),
         ]);
 
+        // Without them the page falls back to the device's own serif.
+        const fonts = await loadPageFonts().catch(() => []);
         let bookState: ReaderBookState = emptyBookState;
         try {
           bookState = await loadReaderState(bookId);
@@ -73,7 +80,9 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
               bookBase64,
               initialLocationRef.current,
               bookState,
-              paletteRef.current
+              paletteRef.current,
+              lookRef.current,
+              fonts
             )
           );
         }
@@ -88,11 +97,11 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
     };
   }, [fileUri, bookId]);
 
+  // Type and paper; and in a focus session the page hides its controls too.
+  const pageScript = `window.__setRoom && window.__setRoom(${JSON.stringify(room ?? null)}); window.__setLook && window.__setLook(${JSON.stringify(look)}); true;`;
   useEffect(() => {
-    webviewRef.current?.injectJavaScript(
-      `window.__setFontSize && window.__setFontSize(${fontScale}); true;`
-    );
-  }, [fontScale]);
+    webviewRef.current?.injectJavaScript(pageScript);
+  }, [pageScript]);
 
   // The page finds and highlights text; the app does the talking.
   const remoteRef = useRef<RemoteSource | null>(null);
@@ -117,6 +126,9 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         type: string;
         cfi?: string;
         percent?: number;
+        chapterWords?: number | null;
+        turned?: boolean;
+        byHand?: boolean;
         state?: ReaderBookState;
         requestId?: string;
         word?: string;
@@ -125,7 +137,13 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         error?: string;
       };
       if (data.type === 'location') {
-        onLocationRef.current({ cfi: data.cfi ?? '', percent: data.percent ?? 0 });
+        onLocationRef.current({
+          cfi: data.cfi ?? '',
+          percent: data.percent ?? 0,
+          chapterWords: data.chapterWords,
+          turned: data.turned,
+          byHand: data.byHand,
+        });
       } else if (data.type === 'state:save' && data.state) {
         saveReaderState(bookId, data.state).catch(() => {});
       } else if (data.type === 'lookup' && data.requestId && data.word) {
@@ -194,6 +212,7 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         source={{ html }}
         style={styles.webview}
         onMessage={handleMessage}
+        onLoadEnd={() => webviewRef.current?.injectJavaScript(pageScript)}
         onRenderProcessGone={handleCrash}
         onContentProcessDidTerminate={handleCrash}
         scrollEnabled={false}

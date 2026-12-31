@@ -1,12 +1,14 @@
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
+import { Text } from '@/components/Type';
 import { createRemoteSource, type Passage, type RemoteSource } from '@/lib/narration';
 import { buildPdfHtml } from '@/lib/pdfHtml';
 import { jsonForScript } from '@/lib/readerHtml';
+import type { FocusRoom } from '@/lib/shelfCore';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
 import type { NarrationHost } from '@/lib/useNarration';
@@ -17,6 +19,7 @@ type Props = {
   onLocation?: (location: ReaderLocation) => void;
   onWordCount?: (words: number) => void;
   narration?: NarrationHost;
+  room?: FocusRoom;
 };
 
 // A neutral desk colour around the white PDF pages, in both themes.
@@ -28,6 +31,7 @@ export function PdfReader({
   onLocation,
   onWordCount,
   narration,
+  room,
 }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -48,6 +52,12 @@ export function PdfReader({
   useEffect(() => {
     onWordCountRef.current = onWordCount;
   }, [onWordCount]);
+
+  // During a focus session the page hides its own controls too.
+  const roomScript = `window.__setRoom && window.__setRoom(${JSON.stringify(room ?? null)}); true;`;
+  useEffect(() => {
+    webviewRef.current?.injectJavaScript(roomScript);
+  }, [roomScript]);
 
   useEffect(() => {
     let cancelled = false;
@@ -158,6 +168,7 @@ export function PdfReader({
         source={{ html }}
         style={styles.webview}
         onMessage={handleMessage}
+        onLoadEnd={() => webviewRef.current?.injectJavaScript(roomScript)}
         onRenderProcessGone={handleCrash}
         onContentProcessDidTerminate={handleCrash}
         domStorageEnabled
