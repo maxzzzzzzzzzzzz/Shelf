@@ -328,3 +328,14 @@ test('changing the voice while paused stays quiet until resumed', async () => {
   await t.settle();
   assert.equal(t.spoken.length, 2);
 });
+
+test('skipping again before the next sentence is ready keeps reading', async () => {
+  const t = setup([{ key: 'a', from: 0, blocks: block(longText) }]);
+  t.narrator.start();
+  await t.settle();
+  for (let i = 0; i < 4; i += 1) t.narrator.skip(1);
+  await t.settle();
+  assert.equal(t.error(), null);
+  assert.equal(t.narrator.state.status, 'playing');
+  assert.equal(t.spoken.length, 2);
+});

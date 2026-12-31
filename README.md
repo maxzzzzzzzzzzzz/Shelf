@@ -163,7 +163,7 @@ tour); the remaining gaps are tracked in `docs/DESKTOP-PARITY.md`.
 ```bash
 npm run typecheck   # tsc --noEmit
 npm run lint        # expo lint
-npm test            # node --test on tests/*.test.ts (136 tests)
+npm test            # node --test on tests/*.test.ts (137 tests)
 npm run check       # all three
 npx expo-doctor     # dependency/config health
 ```

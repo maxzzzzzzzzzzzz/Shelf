@@ -647,7 +647,8 @@ export function sleepLabel(timer: SleepTimer | null): string {
   return timer.left === null ? 'End of chapter' : `${timer.left} min left`;
 }
 
-type Entry = { passage: Passage; chunk: Chunk; clip: Promise<Clip> | null };
+/** `wanted`: the last run that asked for the clip. */
+type Entry = { passage: Passage; chunk: Chunk; clip: Promise<Clip> | null; wanted: number };
 
 const AHEAD = 2;
 
@@ -886,7 +887,7 @@ export class Narrator {
         }
         const chunks = planChunks(passage.blocks, passage.from);
         if (chunks.length) {
-          this.entries.push(...chunks.map((chunk) => ({ passage, chunk, clip: null })));
+          this.entries.push(...chunks.map((chunk) => ({ passage, chunk, clip: null, wanted: 0 })));
           return;
         }
         after = passage.key;
@@ -903,9 +904,15 @@ export class Narrator {
 
   /** One synthesis at a time; requests that went stale are never started. */
   private prepare(entry: Entry, token: number): Promise<Clip> {
+    // Skipping quickly asks again for a clip that is still queued: it stays wanted.
+    entry.wanted = token;
     if (!entry.clip) {
-      const clip = this.queue.then(() => {
-        if (token !== this.token) throw new Error('cancelled');
+      const clip: Promise<Clip> = this.queue.then(() => {
+        if (entry.clip !== clip) throw new Error('cancelled');
+        if (entry.wanted !== this.token) {
+          entry.clip = null;
+          throw new Error('cancelled');
+        }
         return this.makeClip(entry.chunk, entry.passage);
       });
       this.queue = clip.catch(() => {});
