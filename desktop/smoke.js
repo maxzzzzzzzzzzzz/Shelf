@@ -280,7 +280,9 @@ function attachSmokeRuns(context) {
         result.opened = await run(`
           const began = Date.now();
           await settled();
-          const words = () => rendition.getContents()[0].document.body.innerText.trim().length;
+          // A resize empties the page for a moment while epub.js lays it out again.
+          const words = () => rendition.getContents()[0]?.document.body.innerText.trim().length;
+          for (let i = 0; i < 30 && !words(); i++) await sleep(100);
           return { view: shown(), overlayGone: !document.querySelector('.flight'), text: words() > 0, extraMs: Date.now() - began };`);
         await shot('reader');
         result.sideViews = await run(`
