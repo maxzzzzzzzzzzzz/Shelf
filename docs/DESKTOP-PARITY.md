@@ -34,14 +34,23 @@ why not.**
 | --- | --- | --- |
 | Shelf with bundled + imported books | ✅ | ✅ |
 | Cover art from EPUBs | ✅ | ✅ |
+| Home screen around the current book, with time left | ✅ | ✅ |
+| Book-opening animation (off with reduced motion) | ⚠️ built, checked in a browser only | ✅ |
 | Catalog search / Find books | ✅ | ✅ |
 | In-app catalog browser | ✅ | ✅ |
 | Shelf search | ✅ | ✅ |
 | Collections / tags + filter | ✅ | ✅ |
 | Rename / delete imported books | ✅ | ✅ |
 | EPUB reader | ✅ | ✅ |
+| Page-turn animation (off with reduced motion) | ✅ | ✅ |
+| Chapters start on a new page | ⚠️ built, checked in a browser only | ✅ |
 | PDF and TXT readers | ✅ | ✅ |
-| Font size controls | ✅ | ✅ |
+| Read aloud with word highlighting | ✅ (tested on an Android emulator; no web) | ✅ |
+| Listening screen: moving text, sleep timer, voice previews | ⚠️ no chapter name; tested on an Android emulator | ✅ |
+| Lock screen / media keys | ⚠️ play and pause only | ✅ play, pause, previous and next sentence |
+| Reading aloud with the screen off | ⚠️ not yet tried on a physical phone; an EPUB may wait at the end of a chapter | ✅ (minimised window) |
+| Text size, typeface, spacing, margins, paper | ✅ (only the size is in backups) | ✅ (not in backups) |
+| Vibration on page turns and finished sessions | ✅ | ➖ (no motor) |
 | In-book search | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
 | Position tracking / resume | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
 | Highlights (+ undo, highlights tab) | ✅ | ✅ |
@@ -49,6 +58,8 @@ why not.**
 | Saved words + dictionary | ✅ | ✅ |
 | Notes library across books | ✅ | ✅ |
 | Focus sessions | ✅ | ✅ |
+| Focus ritual: opening breath, bare page, closing summary | ✅ (tap the line above the page for the controls; always shown with a screen reader) | ✅ (move the mouse to the top or bottom edge; Tab also works) |
+| Breaks in the closing summary | ✅ | ➖ (desktop does not pause sessions, so there are none) |
 | Custom session length | ✅ | ✅ |
 | Session survives a restart | ✅ | ✅ |
 | Hard app lock | ✅ Android only (accessibility) | ✅ (process killer) |
@@ -74,6 +85,12 @@ These are gaps that need real work, not a small port:
 3. **Different implementations of the same reader**: the two apps share the
    epub.js and pdf.js engines but not the wrapper code. A fix in one wrapper
    (e.g. page-turn serialization) has to be mirrored by hand in the other.
+   Read aloud is the exception: its logic is written once and copied by
+   `npm run sync:narration` (see `READ-ALOUD.md`). So are page turns and chapter
+   starts (`desktop/renderer/pageTurn.js`), the home screen's
+   rules and the flight geometry (`src/lib/shelfCore.ts`); the animation
+   itself is written twice (`src/components/BookFlight.tsx` and
+   `desktop/renderer/flight.js`), so keep its timings equal.
 
 ## Shared backup format
 
@@ -86,7 +103,7 @@ Both apps read and write the same envelope:
   "exportedAt": 0,
   "fontScale": 100,
   "imported": [ { "id": "...", "title": "...", "author": "...", "format": "epub", "source": {} } ],
-  "progress": { "<bookId>": { "location": "...", "percent": 0.5, "updatedAt": 0 } },
+  "progress": { "<bookId>": { "location": "...", "percent": 0.5, "updatedAt": 0, "chapterWords": null } },
   "sessions": [ { "id": "...", "bookId": "...", "plannedMinutes": 25, "secondsRead": 600, "interruptions": 1, "completed": true, "endedAt": 0 } ],
   "readerStates": { "<bookId>": { "bookmarks": [], "highlights": [], "vocab": [] } },
   "desktop": { "settings": {} }

@@ -5,18 +5,23 @@ export type TourStep = { kicker: string; title: string; body: string };
 export const TOUR_STEPS: TourStep[] = [
   {
     kicker: 'YOUR SHELF',
-    title: 'Pick a book',
-    body: 'Classics come bundled, and your own EPUBs, PDFs and text files sit right beside them. Your place in each book is saved automatically.',
+    title: 'Tap a cover',
+    body: 'The book you are reading waits at the top. Tap any cover to open it, or hold it for more. Classics come bundled, and your own EPUBs, PDFs and text files sit right beside them. Your place in each book is saved automatically.',
   },
   {
     kicker: 'FOCUS SESSIONS',
-    title: 'Choose a length, tap Focus',
-    body: 'A session keeps you in the book until the timer ends. Leaving the app pauses it and counts as a break - the stats remember.',
+    title: 'Tap Focus, choose a length',
+    body: 'A session opens with one breath, then shows only the page. Tap the line at the top for the controls. Leaving the app pauses it and counts as a break - the stats remember.',
   },
   {
     kicker: 'THE LOCK',
     title: 'Other apps get closed',
     body: 'With the lock on, distracting apps are shut while a session runs. On Android enable the Shelf focus lock once; on iPhone use Guided Access.',
+  },
+  {
+    kicker: 'LISTEN',
+    title: 'Let Shelf read to you',
+    body: 'Tap Listen in any book for a natural voice that pauses where a reader would, with each word highlighted as it is spoken. Set a sleep timer and drift off. The voice downloads once and works offline.',
   },
   {
     kicker: 'NOTES',

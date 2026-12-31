@@ -1,10 +1,13 @@
 import { Asset } from 'expo-asset';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { Text } from '@/components/Type';
 import { lookupWord } from '@/lib/dictionary';
 import { buildHtml, emptyBookState, type ReaderBookState } from '@/lib/readerHtml';
+import { loadPageFonts } from '@/lib/pageFonts';
 import { loadReaderState, saveReaderState } from '@/lib/readerState';
+import type { FocusRoom } from '@/lib/shelfCore';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
 
@@ -12,8 +15,8 @@ type Props = {
   bookId: string;
   fileUri: string;
   initialLocation: string | null;
-  fontScale: number;
   onLocation: (location: ReaderLocation) => void;
+  room?: FocusRoom;
 };
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -26,8 +29,8 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLocation }: Props) {
-  const { colors } = useTheme();
+export function EpubReader({ bookId, fileUri, initialLocation, onLocation, room }: Props) {
+  const { colors, look } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +38,7 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
   const initialLocationRef = useRef(initialLocation);
   const onLocationRef = useRef(onLocation);
   const paletteRef = useRef(colors);
+  const lookRef = useRef(look);
 
   // Keep the latest values without mutating a ref during render.
   useEffect(() => {
@@ -43,7 +47,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
 
   useEffect(() => {
     paletteRef.current = colors;
-  }, [colors]);
+    lookRef.current = look;
+  }, [colors, look]);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +64,8 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
           (await fetch(jszipAsset.uri)).text(),
         ]);
 
+        // Without them the page falls back to the device's own serif.
+        const fonts = await loadPageFonts().catch(() => []);
         let bookState: ReaderBookState = emptyBookState;
         try {
           bookState = await loadReaderState(bookId);
@@ -72,7 +79,9 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
               bookBase64,
               initialLocationRef.current,
               bookState,
-              paletteRef.current
+              paletteRef.current,
+              lookRef.current,
+              fonts
             )
           );
         }
@@ -87,12 +96,11 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
     };
   }, [fileUri, bookId]);
 
-  useEffect(() => {
-    iframeRef.current?.contentWindow?.postMessage(
-      JSON.stringify({ type: 'fontSize', value: fontScale }),
-      '*'
-    );
-  }, [fontScale, html]);
+  const showRoom = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ type: 'room', value: room ?? null }), '*');
+    iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ type: 'look', value: look }), '*');
+  }, [room, look]);
+  useEffect(showRoom, [showRoom]);
 
   useEffect(() => {
     const handler = (event: MessageEvent) => {
@@ -100,7 +108,13 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
         const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (!data) return;
         if (data.type === 'location') {
-          onLocationRef.current({ cfi: data.cfi, percent: data.percent ?? 0 });
+          onLocationRef.current({
+            cfi: data.cfi,
+            percent: data.percent ?? null,
+            chapterWords: data.chapterWords,
+            turned: data.turned,
+            byHand: data.byHand,
+          });
         } else if (data.type === 'state:save' && data.state) {
           saveReaderState(bookId, data.state).catch(() => {});
         } else if (data.type === 'lookup' && data.requestId && data.word) {
@@ -140,6 +154,7 @@ export function EpubReader({ bookId, fileUri, initialLocation, fontScale, onLoca
       <iframe
         ref={iframeRef}
         srcDoc={html}
+        onLoad={showRoom}
         title="Reader"
         style={{ border: 'none', flex: 1, width: '100%' }}
       />

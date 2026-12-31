@@ -3,11 +3,9 @@ import { test } from 'node:test';
 
 import {
   averageWpm,
-  currentBookProgress,
   dailyAverageMinutes,
   daysToFinish,
   estimateWords,
-  formatMinutes,
   minutesToFinish,
   sessionSpeed,
   speedImprovement,
@@ -103,25 +101,6 @@ test('todayTargetMinutes adjusts the goal to the remaining book', () => {
   assert.equal(todayTargetMinutes(100, 3, 0, 20), 34);
   // Meeting the goal needs nothing more.
   assert.equal(todayTargetMinutes(10, 4, 20, 20), 0);
-});
-
-test('currentBookProgress picks the most recent unfinished book', () => {
-  const current = currentBookProgress({
-    old: { percent: 0.4, updatedAt: 100 },
-    recent: { percent: 0.7, updatedAt: 300 },
-    done: { percent: 1, updatedAt: 400 },
-    unread: { percent: 0, updatedAt: 500 },
-  });
-  assert.equal(current?.bookId, 'recent');
-  assert.equal(currentBookProgress({}), null);
-  assert.equal(currentBookProgress({ done: { percent: 1, updatedAt: 1 } }), null);
-});
-
-test('formatMinutes shows compact durations', () => {
-  assert.equal(formatMinutes(45), '45 min');
-  assert.equal(formatMinutes(120), '2 h');
-  assert.equal(formatMinutes(125), '2 h 5 min');
-  assert.equal(formatMinutes(-5), '0 min');
 });
 
 test('speedTrend keeps the latest measured sessions in order', () => {

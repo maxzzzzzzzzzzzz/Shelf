@@ -1,5 +1,5 @@
 import { File } from 'expo-file-system';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -7,25 +7,86 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  useWindowDimensions,
   View,
   type ScrollViewInstance,
 } from 'react-native';
 
+import { Icon } from '@/components/Icon';
+import { Text as Label, TextInput } from '@/components/Type';
+import { blocksFromPlainText, type Mark, type NarrationSource } from '@/lib/narration';
 import { excerptAround, findMatches } from '@/lib/search';
+import type { FocusRoom } from '@/lib/shelfCore';
+import { TextLayout, splitSegments, type TextSegment } from '@/lib/textSegments';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
+import { NARRATION_WORD, type NarrationHost } from '@/lib/useNarration';
 
 type Props = {
   fileUri: string;
-  fontScale: number;
   initialPercent?: number | null;
   onLocation?: (location: ReaderLocation) => void;
+  narration?: NarrationHost;
+  room?: FocusRoom;
 };
 
-export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: Props) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+const PLAIN_SERIF = Platform.OS === 'android' ? 'serif' : 'Georgia';
+const HANDS_OFF_MS = 4000;
+
+type SegmentProps = {
+  segment: TextSegment;
+  index: number;
+  fontSize: number;
+  line: number;
+  family: string;
+  mark: Mark | null;
+  styles: ReturnType<typeof makeStyles>;
+  layout: TextLayout;
+};
+
+/** One piece of the book. Only the piece being read aloud redraws. */
+const Segment = memo(function Segment({
+  segment,
+  index,
+  fontSize,
+  line,
+  family,
+  mark,
+  styles,
+  layout,
+}: SegmentProps) {
+  const { start, text } = segment;
+  const cut = (from: number, to: number) =>
+    text.slice(Math.max(0, from - start), Math.max(0, to - start));
+  return (
+    <Text
+      style={[styles.text, { fontSize, lineHeight: fontSize * line, fontFamily: family }]}
+      onLayout={({ nativeEvent }) =>
+        layout.setBox(index, nativeEvent.layout.y, nativeEvent.layout.height)
+      }
+      onTextLayout={(event) => layout.setLines(index, event.nativeEvent.lines)}
+    >
+      {mark ? (
+        <>
+          {cut(start, mark.start)}
+          <Text style={styles.sentence}>
+            {cut(mark.start, mark.wordStart)}
+            <Text style={styles.word}>{cut(mark.wordStart, mark.wordEnd)}</Text>
+            {cut(mark.wordEnd, mark.end)}
+          </Text>
+          {cut(mark.end, start + text.length)}
+        </>
+      ) : (
+        text
+      )}
+    </Text>
+  );
+});
+
+export function TextReader({ fileUri, initialPercent, onLocation, narration, room }: Props) {
+  const { colors, look } = useTheme();
+  const { width } = useWindowDimensions();
+  const styles = useMemo(() => makeStyles(colors, look.sentence), [colors, look.sentence]);
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -39,8 +100,11 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
   const viewportHeight = useRef(0);
   const restored = useRef(false);
   const initialPercentRef = useRef(initialPercent ?? 0);
-  const lineOffsets = useRef<number[]>([]);
-  const linePositions = useRef<{ y: number }[]>([]);
+  const scrollY = useRef(0);
+  const draggedAt = useRef(0);
+  const [mark, setMark] = useState<Mark | null>(null);
+  const segments = useMemo(() => splitSegments(content ?? ''), [content]);
+  const layout = useMemo(() => new TextLayout(segments), [segments]);
 
   useEffect(() => {
     onLocationRef.current = onLocation;
@@ -87,43 +151,31 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
     scrollRef.current?.scrollTo({ y: offsetForCharacter(list[cursor]), animated: true });
   };
 
-  // The text layout gives every rendered line: map character offsets to lines
-  // once, then a match can be scrolled to its actual line instead of a guess.
-  const captureLines = (lines: { text?: string; y: number }[]) => {
-    const source = content ?? '';
-    const offsets: number[] = [];
-    const positions: { y: number }[] = [];
-    let cursor = 0;
-    for (const line of lines) {
-      offsets.push(cursor);
-      positions.push({ y: line.y });
-      const text = (line.text ?? '').trimEnd();
-      if (!text) continue;
-      const found = source.indexOf(text, cursor);
-      cursor = found >= 0 ? found + text.length : cursor + (line.text ?? '').length;
-    }
-    lineOffsets.current = offsets;
-    linePositions.current = positions;
-  };
+  // Leave a little context above.
+  const offsetForCharacter = (charIndex: number) => Math.max(0, layout.topOf(charIndex) - 40);
 
-  const offsetForCharacter = (charIndex: number): number => {
-    const offsets = lineOffsets.current;
-    const positions = linePositions.current;
-    if (offsets.length === 0 || positions.length === 0) {
-      // No line layout (e.g. web): fall back to a proportional estimate.
-      const total = (content ?? '').length;
-      return total ? (charIndex / total) * maxScroll() : 0;
-    }
-    let low = 0;
-    let high = offsets.length - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (offsets[mid] <= charIndex) low = mid;
-      else high = mid - 1;
-    }
-    // 22 is the content padding above the text; leave a little context above.
-    return Math.max(0, 22 + positions[low].y - 40);
-  };
+  useEffect(() => {
+    if (!narration || content === null) return;
+    const source: NarrationSource = {
+      quiet: true,
+      load: async (where) =>
+        where === 'next'
+          ? null
+          : { key: 'text', from: layout.characterAt(scrollY.current), blocks: blocksFromPlainText(content) },
+      mark(next) {
+        setMark(next);
+        if (!next || Date.now() - draggedAt.current < HANDS_OFF_MS) return;
+        const top = layout.topOf(next.wordStart);
+        const view = viewportHeight.current;
+        if (top < scrollY.current || top > scrollY.current + view * 0.75) {
+          const target = Math.max(0, top - view * 0.25);
+          scrollY.current = target;
+          scrollRef.current?.scrollTo({ y: target, animated: true });
+        }
+      },
+    };
+    return narration.attach(source);
+  }, [narration, content, layout]);
 
   const runSearch = (value: string) => {
     setSearchText(value);
@@ -143,7 +195,7 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
   if (error) {
     return (
       <View style={styles.center}>
-        <Text style={styles.errorText}>{error}</Text>
+        <Label style={styles.errorText}>{error}</Label>
       </View>
     );
   }
@@ -156,7 +208,10 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
     );
   }
 
-  const scale = fontScale / 100;
+  const fontSize = (17 * look.size) / 100;
+  const margin = Math.max(width * look.share, width - (look.measure * look.size) / 100) / 2;
+  const markFor = ({ start, text }: TextSegment) =>
+    mark && mark.start < start + text.length && mark.end > start ? mark : null;
 
   return (
     <View style={styles.container}>
@@ -173,20 +228,20 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
               autoCorrect={false}
               accessibilityLabel="Search this book"
             />
-            <Text style={styles.searchCount}>
+            <Label style={styles.searchCount}>
               {matches.length > 0
                 ? `${matchCursor + 1}/${matches.length}`
                 : searchText.trim()
                   ? '0'
                   : ''}
-            </Text>
+            </Label>
             <Pressable
               onPress={() => stepMatch(-1)}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel="Previous match"
             >
-              <Text style={styles.searchStep}>‹</Text>
+              <Icon name="left" color={colors.text} />
             </Pressable>
             <Pressable
               onPress={() => stepMatch(1)}
@@ -194,7 +249,7 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
               accessibilityRole="button"
               accessibilityLabel="Next match"
             >
-              <Text style={styles.searchStep}>›</Text>
+              <Icon name="right" color={colors.text} />
             </Pressable>
             <Pressable
               onPress={() => {
@@ -206,35 +261,50 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
               accessibilityRole="button"
               accessibilityLabel="Close search"
             >
-              <Text style={styles.searchClose}>✕</Text>
+              <Icon name="close" color={colors.muted} size={18} />
             </Pressable>
           </View>
           {matches.length > 0 ? (
-            <Text style={styles.searchExcerpt} numberOfLines={1}>
+            <Label style={styles.searchExcerpt} numberOfLines={1}>
               {excerptAround(
                 content ?? '',
                 matches[matchCursor] ?? 0,
                 searchText.trim().length
               )}
-            </Text>
+            </Label>
           ) : null}
         </>
       ) : (
         <Pressable
-          style={styles.searchToggle}
+          style={[
+            styles.searchToggle,
+            room && styles.searchToggleRoom,
+            room === 'quiet' && styles.searchToggleQuiet,
+          ]}
+          pointerEvents={room === 'quiet' ? 'none' : 'auto'}
           onPress={() => setSearchOpen(true)}
           accessibilityRole="button"
           accessibilityLabel="Search this book"
         >
-          <Text style={styles.searchToggleText}>⌕ Search</Text>
+          <Icon name="search" color={colors.ink} size={16} />
+          <Label style={styles.searchToggleText}>Search</Label>
         </Pressable>
       )}
       <ScrollView
       ref={scrollRef}
       style={styles.scroll}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingHorizontal: margin }]}
       scrollEventThrottle={250}
-      onScroll={(event) => reportLocation(event.nativeEvent.contentOffset.y)}
+      onScroll={(event) => {
+        scrollY.current = event.nativeEvent.contentOffset.y;
+        reportLocation(scrollY.current);
+      }}
+      onScrollBeginDrag={() => {
+        draggedAt.current = Date.now();
+      }}
+      onScrollEndDrag={() => {
+        draggedAt.current = Date.now();
+      }}
       onContentSizeChange={(_, height) => {
         contentHeight.current = height;
         maybeRestore();
@@ -244,26 +314,34 @@ export function TextReader({ fileUri, fontScale, initialPercent, onLocation }: P
         maybeRestore();
       }}
     >
-      <Text
-        style={[styles.text, { fontSize: 17 * scale, lineHeight: 27 * scale }]}
-        onTextLayout={(event) => captureLines(event.nativeEvent.lines)}
-      >
-        {content}
-      </Text>
+      {segments.map((segment, index) => (
+        <Segment
+          key={segment.start}
+          segment={segment}
+          index={index}
+          fontSize={fontSize}
+          line={look.line}
+          family={look.family ?? PLAIN_SERIF}
+          mark={markFor(segment)}
+          styles={styles}
+          layout={layout}
+        />
+      ))}
       </ScrollView>
     </View>
   );
 }
 
-const makeStyles = (colors: Palette) =>
+const makeStyles = (colors: Palette, sentence: string) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.paper },
     scroll: { flex: 1, backgroundColor: colors.paper },
     content: { padding: 22, paddingBottom: 80 },
     text: {
       color: colors.ink,
-      fontFamily: Platform.OS === 'ios' ? 'Georgia' : 'serif',
     },
+    sentence: { backgroundColor: sentence },
+    word: { backgroundColor: NARRATION_WORD.background, color: NARRATION_WORD.text },
     center: {
       flex: 1,
       alignItems: 'center',
@@ -298,8 +376,6 @@ const makeStyles = (colors: Palette) =>
       textAlign: 'center',
       fontVariant: ['tabular-nums'],
     },
-    searchStep: { color: colors.text, fontSize: 20, paddingHorizontal: 4 },
-    searchClose: { color: colors.muted, fontSize: 14, paddingHorizontal: 4 },
     searchExcerpt: {
       color: colors.muted,
       fontSize: 11,
@@ -308,6 +384,9 @@ const makeStyles = (colors: Palette) =>
       paddingBottom: 6,
       backgroundColor: colors.card,
     },
-    searchToggle: { alignSelf: 'flex-end', paddingHorizontal: 12, paddingVertical: 6 },
-    searchToggleText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
+    searchToggle: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-end', paddingHorizontal: 12, paddingVertical: 6 },
+    // Below the bar that slides in, over the text.
+    searchToggleRoom: { position: 'absolute', top: 40, right: 8, zIndex: 1, backgroundColor: colors.paper, borderRadius: 10 },
+    searchToggleQuiet: { opacity: 0 },
+    searchToggleText: { color: colors.ink, fontSize: 12, fontWeight: '600' },
   });

@@ -1,8 +1,14 @@
+import { NARRATION_PAGE_SOURCE } from './narrationPageSource.ts';
+import { PAGE_TURN_SOURCE } from './pageTurnSource.ts';
+import type { PageFont } from './pageFontList';
+import { READING_PAGE_SOURCE } from './readingPageSource.ts';
+import { iconSvg, type ReadingLook } from './shelfCore.ts';
 import type { Palette } from './theme';
 
 export type ReaderBookState = {
   bookmarks: { cfi: string; label: string; percent: number }[];
-  highlights: { cfi: string; text: string }[];
+  /** `at`: when it was made; older highlights have no time. */
+  highlights: { cfi: string; text: string; at?: number }[];
   vocab: { word: string; definition: string; cfi: string }[];
 };
 
@@ -23,23 +29,25 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     --panel: __PANEL__; --panel-alt: __PANEL_ALT__; --border: __BORDER__;
     --accent: __ACCENT__; --accent-soft: __ACCENT_SOFT__;
   }
-  html, body { margin: 0; padding: 0; height: 100%; background: var(--paper); color: var(--ink); }
-  #viewer { height: 100vh; width: 100vw; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
+  /* The controls have a strip of their own, so they never cover the text. */
+  #viewer { height: calc(100vh - 54px); width: 100vw; }
   .hidden { display: none !important; }
+  .icon { vertical-align: -0.3em; pointer-events: none; }
 
   .navArrow {
-    position: fixed; bottom: 14px; width: 46px; height: 46px; border-radius: 23px;
+    position: fixed; bottom: 4px; width: 64px; height: 46px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 26px; color: var(--muted); background: var(--panel-alt);
+    font-size: 24px; color: var(--muted);
     z-index: 10; user-select: none; -webkit-user-select: none; font-family: Georgia, serif;
   }
-  .navArrow.left { left: 14px; }
-  .navArrow.right { right: 14px; }
+  .navArrow.left { left: 6px; }
+  .navArrow.right { right: 6px; }
 
   .tocToggle {
-    position: fixed; top: 10px; right: 10px; width: 38px; height: 38px; border-radius: 19px;
+    position: fixed; bottom: 4px; left: calc(50% - 32px); width: 64px; height: 46px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 17px; color: var(--muted); background: var(--panel-alt); z-index: 11;
+    font-size: 19px; color: var(--muted); z-index: 10;
   }
 
   .panel {
@@ -93,44 +101,24 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
   .defPhonetic { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
   #definitionBody { max-height: 40vh; overflow-y: auto; }
 
-  .flipSheet {
-    position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; pointer-events: none;
-    transform-style: preserve-3d; transform-origin: left center;
-    animation: paperFlipNext 0.48s cubic-bezier(0.33, 0.02, 0.35, 1) forwards;
-  }
-  .flipSheet.prev { transform-origin: right center; animation-name: paperFlipPrev; }
-  .flipFace {
-    position: absolute; top: 0; right: 0; bottom: 0; left: 0;
-    backface-visibility: hidden; -webkit-backface-visibility: hidden; overflow: hidden;
-  }
-  .flipFront { background: linear-gradient(90deg, var(--panel-alt) 0%, var(--paper) 70%, var(--border) 100%); border-radius: 0 3px 3px 0; }
-  .flipFront::after {
-    content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
-    background: linear-gradient(90deg, rgba(60,42,20,0.18), rgba(60,42,20,0.02) 30%, rgba(255,255,255,0.3) 80%, rgba(60,42,20,0.08));
-  }
-  .flipBack {
-    transform: rotateY(180deg);
-    background: linear-gradient(270deg, var(--border) 0%, var(--paper) 60%, var(--panel-alt) 100%);
-    border-radius: 3px 0 0 3px;
-  }
-  .flipBack::after {
-    content: ''; position: absolute; top: 0; right: 0; bottom: 0; left: 0;
-    background: linear-gradient(270deg, rgba(60,42,20,0.12), transparent 40%, rgba(60,42,20,0.05));
-  }
-  @keyframes paperFlipNext { 0% { transform: perspective(1800px) rotateY(0deg); } 100% { transform: perspective(1800px) rotateY(-180deg); } }
-  @keyframes paperFlipPrev { 0% { transform: perspective(1800px) rotateY(0deg); } 100% { transform: perspective(1800px) rotateY(180deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .flipSheet { animation-duration: 0.01ms !important; }
-  }
+  /* Focus session: only the page, until the controls are called. The page
+     edges keep turning pages while the arrows are out of sight. */
+  .navArrow, .tocToggle { transition: opacity 0.5s ease; }
+  body[data-room='quiet'] .navArrow, body[data-room='quiet'] .tocToggle { opacity: 0; }
+  body[data-room='quiet'] .tocToggle { pointer-events: none; }
+
 </style>
 <script>__JSZIP_JS__</script>
 <script>__EPUB_JS__</script>
+<script>__NARRATION_JS__</script>
+<script>__PAGE_TURN_JS__</script>
+<script>__READING_JS__</script>
 </head>
 <body>
 <div id="viewer"></div>
-<div class="navArrow left" id="navPrev" role="button" tabindex="0" aria-label="Previous page">‹</div>
-<div class="navArrow right" id="navNext" role="button" tabindex="0" aria-label="Next page">›</div>
-<div class="tocToggle" id="tocToggle" role="button" tabindex="0" aria-label="Contents and bookmarks">☰</div>
+<div class="navArrow left" id="navPrev" role="button" tabindex="0" aria-label="Previous page">${iconSvg('left')}</div>
+<div class="navArrow right" id="navNext" role="button" tabindex="0" aria-label="Next page">${iconSvg('right')}</div>
+<div class="tocToggle" id="tocToggle" role="button" tabindex="0" aria-label="Contents and bookmarks">${iconSvg('list')}</div>
 
 <div id="panel" class="panel hidden">
   <div class="panelTabs">
@@ -139,7 +127,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     <button class="tab" data-tab="highlights">Highlights</button>
     <button class="tab" data-tab="search">Search</button>
     <button class="tab" data-tab="words">Words</button>
-    <button id="panelClose" class="panelClose" aria-label="Close panel">✕</button>
+    <button id="panelClose" class="panelClose" aria-label="Close panel">${iconSvg('close')}</button>
   </div>
   <div id="panelBody" class="panelBody"></div>
 </div>
@@ -151,11 +139,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 </div>
 
 <div id="undoBar" class="selectionBar hidden">
-  <button id="undoBtn" class="selBtn">✓ Highlighted · Undo</button>
+  <button id="undoBtn" class="selBtn">${iconSvg('check')} Highlighted · Undo</button>
 </div>
 
 <div id="definitionCard" class="definitionCard hidden">
-  <div class="definitionHeader"><span id="definitionWord"></span><button id="definitionClose" class="panelClose" aria-label="Close definition">✕</button></div>
+  <div class="definitionHeader"><span id="definitionWord"></span><button id="definitionClose" class="panelClose" aria-label="Close definition">${iconSvg('close')}</button></div>
   <div id="definitionBody"></div>
 </div>
 
@@ -198,14 +186,68 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
   var definitionBody = document.getElementById('definitionBody');
 
   var book = ePub(decode(__BOOK_B64_JSON_PLACEHOLDER__));
+  ShelfPages.startChaptersOnNewPage(book);
   var rendition = book.renderTo('viewer', {
     width: '100%',
     height: '100%',
     flow: 'paginated',
     spread: 'none'
   });
+  var look = __LOOK__;
+  var fonts = __FONTS__.map(function (font) {
+    if (!font.data) return font;
+    var url = URL.createObjectURL(new Blob([decode(font.data)], { type: 'font/ttf' }));
+    return { family: font.family, weight: font.weight, style: font.style, url: url };
+  });
+  var reading = ShelfReading.attach({
+    rendition: rendition,
+    host: document.getElementById('viewer'),
+    look: look,
+    fonts: fonts
+  });
+  var turner = null;
+  function makeTurner() {
+    if (turner) turner.destroy();
+    turner = ShelfPages.createTurner({
+      rendition: rendition,
+      host: document.getElementById('viewer'),
+      parent: document.body,
+      paper: look.paper,
+      zIndex: 6
+    });
+  }
+  makeTurner();
   window.__rendition = rendition;
-  window.__setFontSize = function (pct) { rendition.themes.fontSize(pct + '%'); };
+
+  // Turned by the reader, not by the voice: the app answers with a light touch.
+  var byHand = false;
+  function turnByHand(direction) {
+    byHand = true;
+    turner.turn(direction);
+  }
+
+  window.__setLook = function (next) {
+    if (JSON.stringify(next) === JSON.stringify(look)) return;
+    var before = look;
+    look = next;
+    var root = document.documentElement.style;
+    root.setProperty('--paper', look.paper);
+    root.setProperty('--ink', look.ink);
+    narrationColors.sentence = look.sentence;
+    if (before.paper !== look.paper) {
+      makeTurner();
+      bookState.highlights.forEach(function (entry) {
+        try { rendition.annotations.remove(entry.cfi, 'highlight'); } catch (e) {}
+        addHighlight(entry);
+      });
+    }
+    reading.apply(look).then(function () { turner.refresh(); });
+  };
+
+  window.__setRoom = function (room) {
+    if (room) document.body.dataset.room = room;
+    else delete document.body.dataset.room;
+  };
 
   window.__dictionary = function (requestId, result) {
     var resolve = pendingLookups[requestId];
@@ -216,9 +258,21 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     var data = null;
     try { data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data; } catch (e) { return; }
     if (!data) return;
-    if (data.type === 'fontSize') window.__setFontSize(data.value);
+    if (data.type === 'look') window.__setLook(data.value);
+    if (data.type === 'room') window.__setRoom(data.value);
     if (data.type === 'dictionary') window.__dictionary(data.requestId, data.result);
   });
+
+  // Read aloud: the app asks for text and says what to highlight.
+  var narrationColors = { sentence: look.sentence, word: '#e9b768', wordText: '#2b2118' };
+  var narration = ShelfNarration.epubSource({
+    book: book,
+    rendition: rendition,
+    colors: narrationColors,
+    onMoved: function () { post({ type: 'narration:moved' }); }
+  });
+  window.__narrate = ShelfNarration.serve(narration, post);
+  rendition.on('relocated', narration.relocated);
 
   function lookup(word) {
     return new Promise(function (resolve) {
@@ -228,16 +282,11 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     });
   }
 
-  rendition.themes.default({
-    body: { 'font-family': 'Georgia, serif', color: '__INK__', background: '__PAPER__', 'line-height': '1.65' },
-    'p, li': { 'line-height': '1.65' },
-    a: { color: '#8a5a2b' }
-  });
-
   function addHighlight(annotation) {
     rendition.annotations.highlight(annotation.cfi, {}, function () {}, 'shelf-hl', {
       fill: '#e8c877',
-      'fill-opacity': '0.5'
+      'fill-opacity': look.dark ? '0.32' : '0.5',
+      'mix-blend-mode': look.dark ? 'screen' : 'multiply'
     });
   }
   bookState.highlights.forEach(addHighlight);
@@ -277,9 +326,9 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     currentContents = contents;
     var doc = contents.document;
     doc.addEventListener('click', function (event) {
-      var width = doc.documentElement.clientWidth;
-      if (event.clientX < width * 0.3) turnPage('prev');
-      else if (event.clientX > width * 0.7) turnPage('next');
+      var across = turner.across(event);
+      if (across < 0.3) turnByHand('prev');
+      else if (across > 0.7) turnByHand('next');
     });
   });
 
@@ -294,43 +343,38 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 
   rendition.on('relocated', function (loc) {
     selectionBar.classList.add('hidden');
-    var percent = loc.start.percentage || 0;
-    try { if (book.locations.length()) percent = book.locations.percentageFromCfi(loc.start.cfi); } catch (e) {}
-    currentLocation = { cfi: loc.start.cfi, percent: percent, href: loc.start.href };
-    post({ type: 'location', cfi: loc.start.cfi, percent: percent });
+    currentLocation = { cfi: loc.start.cfi, percent: null, href: loc.start.href };
+    measure();
+    postPlace(!reading.settled());
+    byHand = false;
   });
 
-  // One page turn at a time: a fast tapper must not pile up section loads
-  // inside the WebView (each turn can load and unload a whole iframe).
-  var turning = false;
-  function turnPage(direction) {
-    if (turning) return;
-    turning = true;
-    playFlip(direction);
-    var result = direction === 'next' ? rendition.next() : rendition.prev();
-    Promise.resolve(result)
-      .catch(function () {})
-      .then(function () { turning = false; });
+  // Stays null until the book is measured; the app then keeps the last known
+  // percentage. Reporting 0 instead would lose the reader's place.
+  function measure() {
+    try {
+      if (book.locations.length()) {
+        currentLocation.percent = book.locations.percentageFromCfi(currentLocation.cfi);
+      }
+    } catch (e) {}
   }
 
-  function playFlip(direction) {
-    // Keep exactly one flip sheet alive, however fast the pages turn.
-    var previous = document.querySelector('.flipSheet');
-    if (previous) previous.remove();
-    var sheet = document.createElement('div');
-    sheet.className = 'flipSheet' + (direction === 'prev' ? ' prev' : '');
-    var front = document.createElement('div');
-    front.className = 'flipFace flipFront';
-    var back = document.createElement('div');
-    back.className = 'flipFace flipBack';
-    sheet.appendChild(front);
-    sheet.appendChild(back);
-    document.body.appendChild(sheet);
-    setTimeout(function () { sheet.remove(); }, 520);
+  function postPlace(turned) {
+    var contents = rendition.getContents()[0];
+    post({
+      type: 'location',
+      cfi: currentLocation.cfi,
+      percent: currentLocation.percent,
+      turned: turned,
+      byHand: turned && byHand,
+      chapterWords: contents
+        ? ShelfNarration.chapterWordsLeft(book, contents, currentLocation.cfi, toc)
+        : null
+    });
   }
 
-  document.getElementById('navPrev').addEventListener('click', function (e) { e.stopPropagation(); turnPage('prev'); });
-  document.getElementById('navNext').addEventListener('click', function (e) { e.stopPropagation(); turnPage('next'); });
+  document.getElementById('navPrev').addEventListener('click', function (e) { e.stopPropagation(); turnByHand('prev'); });
+  document.getElementById('navNext').addEventListener('click', function (e) { e.stopPropagation(); turnByHand('next'); });
   document.getElementById('tocToggle').addEventListener('click', function () {
     if (panel.classList.contains('hidden')) openPanel('contents'); else closePanel();
   });
@@ -351,7 +395,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     if (action === 'highlight') {
       var exists = bookState.highlights.some(function (entry) { return entry.cfi === selection.cfi; });
       if (!exists) {
-        var annotation = { cfi: selection.cfi, text: selection.text.slice(0, 200) };
+        var annotation = { cfi: selection.cfi, text: selection.text.slice(0, 200), at: Date.now() };
         bookState.highlights.push(annotation);
         addHighlight(annotation);
         saveState();
@@ -445,6 +489,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
 
   book.loaded.navigation.then(function (navigation) {
     toc = flattenToc(navigation.toc, 0);
+    if (currentLocation) postPlace();
   }).catch(function () {});
 
   function openPanel(tab) {
@@ -479,7 +524,7 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
     row.appendChild(textWrap);
     var remove = document.createElement('button');
     remove.className = 'rowBtn';
-    remove.textContent = '✕';
+    remove.innerHTML = '${iconSvg('close')}';
     remove.addEventListener('click', function (event) { event.stopPropagation(); onRemove(); });
     row.appendChild(remove);
     return row;
@@ -791,12 +836,14 @@ const HTML_TEMPLATE = `<!DOCTYPE html>
   function startLocations() {
     book.ready
       .then(function () { return book.locations.generate(1024); })
-      .then(function () { post({ type: 'ready' }); })
+      .then(function () {
+        if (currentLocation) { measure(); postPlace(false); }
+        post({ type: 'ready' });
+      })
       .catch(function () {});
   }
   function display(target) {
-    return rendition
-      .display(target || undefined)
+    return (target ? reading.open(target) : rendition.display())
       .catch(function (err) { post({ type: 'error', message: String(err) }); })
       .then(startLocations);
   }
@@ -832,15 +879,22 @@ export function buildHtml(
   bookBase64: string,
   initialLocation: string | null,
   bookState: ReaderBookState,
-  palette: Palette
+  palette: Palette,
+  look: ReadingLook,
+  fonts: PageFont[] = []
 ): string {
   return HTML_TEMPLATE.replace('__JSZIP_JS__', () => jszipSource)
     .replace('__EPUB_JS__', () => epubJsSource)
+    .replace('__NARRATION_JS__', () => NARRATION_PAGE_SOURCE)
+    .replace('__PAGE_TURN_JS__', () => PAGE_TURN_SOURCE)
+    .replace('__READING_JS__', () => READING_PAGE_SOURCE)
+    .replace('__FONTS__', () => jsonForScript(fonts))
+    .replace('__LOOK__', () => jsonForScript(look))
     .replace('__BOOK_B64_JSON_PLACEHOLDER__', () => jsonForScript(bookBase64))
     .replace('__INITIAL_STATE__', () => jsonForScript(bookState))
     .replace('__INITIAL__', () => jsonForScript(initialLocation))
-    .replaceAll('__PAPER__', palette.paper)
-    .replaceAll('__INK__', palette.ink)
+    .replaceAll('__PAPER__', look.paper)
+    .replaceAll('__INK__', look.ink)
     .replaceAll('__MUTED__', palette.muted)
     .replaceAll('__PANEL__', palette.card)
     .replaceAll('__PANEL_ALT__', palette.cardAlt)

@@ -1,8 +1,10 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/Icon';
+import { Text } from '@/components/Type';
 import { getAllBooks } from '@/lib/library';
 import type { ReaderBookState } from '@/lib/readerHtml';
 import { loadReaderStates, saveReaderState } from '@/lib/readerState';
@@ -134,7 +136,7 @@ export default function NotesScreen() {
                       accessibilityRole="button"
                       accessibilityLabel="Remove highlight"
                     >
-                      <Text style={styles.remove}>✕</Text>
+                      <Icon name="close" color={colors.muted} size={18} />
                     </Pressable>
                   </View>
                 ))
@@ -154,7 +156,7 @@ export default function NotesScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={`Remove ${entry.word}`}
                     >
-                      <Text style={styles.remove}>✕</Text>
+                      <Icon name="close" color={colors.muted} size={18} />
                     </Pressable>
                   </View>
                 ))}
@@ -225,5 +227,4 @@ const makeStyles = (colors: Palette) =>
     itemTextWrap: { flex: 1 },
     itemText: { flex: 1, color: colors.text, fontSize: 13, lineHeight: 19 },
     wordTitle: { color: colors.text, fontSize: 14, fontWeight: '700', marginBottom: 2 },
-    remove: { color: colors.muted, fontSize: 14, paddingTop: 2 },
   });

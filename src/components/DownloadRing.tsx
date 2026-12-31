@@ -1,5 +1,8 @@
 import Svg, { Circle } from 'react-native-svg';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+
+import { Text } from '@/components/Type';
+
 
 type Props = {
   progress: number | null;

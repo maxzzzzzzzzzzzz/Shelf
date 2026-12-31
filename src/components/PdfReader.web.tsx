@@ -1,8 +1,10 @@
 import { Asset } from 'expo-asset';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { Text } from '@/components/Type';
 import { buildPdfHtml } from '@/lib/pdfHtml';
+import type { FocusRoom } from '@/lib/shelfCore';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
 
@@ -11,6 +13,7 @@ type Props = {
   initialPercent?: number | null;
   onLocation?: (location: ReaderLocation) => void;
   onWordCount?: (words: number) => void;
+  room?: FocusRoom;
 };
 
 // A neutral desk colour around the white PDF pages, in both themes.
@@ -26,7 +29,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: Props) {
+export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount, room }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [html, setHtml] = useState<string | null>(null);
@@ -35,6 +38,11 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
   const initialPercentRef = useRef(initialPercent ?? 0);
   const onLocationRef = useRef(onLocation);
   const onWordCountRef = useRef(onWordCount);
+
+  const showRoom = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ type: 'room', value: room ?? null }), '*');
+  }, [room]);
+  useEffect(showRoom, [showRoom]);
 
   useEffect(() => {
     onLocationRef.current = onLocation;
@@ -109,6 +117,7 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
       <iframe
         ref={iframeRef}
         srcDoc={html}
+        onLoad={showRoom}
         title="PDF reader"
         style={{ border: 'none', flex: 1, width: '100%' }}
       />

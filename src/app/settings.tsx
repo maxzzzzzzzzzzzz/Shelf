@@ -11,23 +11,25 @@ import {
   Share,
   StyleSheet,
   Switch,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackLabel } from '@/components/Icon';
+import { Text, TextInput } from '@/components/Type';
 import { createBackup, restoreBackup } from '@/lib/backup';
+import { ReadingPanel } from '@/components/ReadingPanel';
 import { OnboardingTour } from '@/components/OnboardingTour';
 import {
   DEFAULT_LOCK_MESSAGE,
   MAX_LOCK_MESSAGE_LENGTH,
   renderLockMessage,
 } from '@/lib/lockMessage';
-import { MAX_FONT_SCALE, MIN_FONT_SCALE, clampFontScale } from '@/lib/reading';
 import { disableDailyReminder, enableDailyReminder, loadReminder } from '@/lib/reminders';
 import { storage } from '@/lib/storage';
 import { useTheme, type Palette, type ThemePreference } from '@/lib/theme';
+import { setTouchEnabled, touchEnabled } from '@/lib/touch';
+import { deleteVoice, isVoiceReady } from '@/lib/voice';
 
 const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: 'System' },
@@ -38,30 +40,24 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 export default function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors, preference, setPreference } = useTheme();
+  const { colors, preference, setPreference, reloadReading } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [fontScale, setFontScale] = useState(100);
+  const [touch, setTouch] = useState(touchEnabled);
   const [goal, setGoal] = useState(20);
   const [messageDraft, setMessageDraft] = useState('');
   const [reminderOn, setReminderOn] = useState(false);
   const [reminderBusy, setReminderBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [voiceReady, setVoiceReady] = useState(isVoiceReady);
   const [tourVisible, setTourVisible] = useState(false);
 
   useEffect(() => {
-    storage.loadFontScale().then((saved) => setFontScale(clampFontScale(saved)));
     storage.loadGoalMinutes().then((saved) => {
       if (Number.isFinite(saved)) setGoal(saved);
     });
     loadReminder().then((reminder) => setReminderOn(reminder.enabled));
     storage.loadLockMessage().then(setMessageDraft);
   }, []);
-
-  const changeFontScale = (delta: number) => {
-    const next = clampFontScale(fontScale + delta);
-    setFontScale(next);
-    storage.saveFontScale(next);
-  };
 
   const changeGoal = (minutes: number) => {
     setGoal(minutes);
@@ -137,6 +133,7 @@ export default function SettingsScreen() {
       const text =
         Platform.OS === 'web' ? await (await fetch(uri)).text() : await new File(uri).text();
       const summary = await restoreBackup(JSON.parse(text));
+      await reloadReading();
       Alert.alert(
         'Backup restored',
         `${summary.booksAdded} book(s) added · ${summary.sessionsAdded} session(s) added · ${summary.notesAdded} note(s) added · ${summary.progressUpdated} reading position(s) checked.`
@@ -186,7 +183,7 @@ export default function SettingsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <Text style={styles.back}>‹ Back</Text>
+          <BackLabel />
         </Pressable>
         <Text style={styles.heading}>Settings</Text>
       </View>
@@ -217,34 +214,29 @@ export default function SettingsScreen() {
 
       <Text style={styles.sectionLabel}>Reading</Text>
       <View style={styles.card}>
-        <View style={styles.rowBetween}>
-          <View style={styles.rowText}>
-            <Text style={styles.rowTitle}>Font size</Text>
-            <Text style={styles.rowBody}>Applies to every book you open.</Text>
-          </View>
-          <View style={styles.stepper}>
-            <Pressable
-              style={styles.stepButton}
-              onPress={() => changeFontScale(-10)}
-              disabled={fontScale <= MIN_FONT_SCALE}
-              accessibilityRole="button"
-              accessibilityLabel="Decrease font size"
-            >
-              <Text style={styles.stepButtonText}>A−</Text>
-            </Pressable>
-            <Text style={styles.stepValue}>{fontScale}%</Text>
-            <Pressable
-              style={styles.stepButton}
-              onPress={() => changeFontScale(10)}
-              disabled={fontScale >= MAX_FONT_SCALE}
-              accessibilityRole="button"
-              accessibilityLabel="Increase font size"
-            >
-              <Text style={styles.stepButtonText}>A+</Text>
-            </Pressable>
+        <Text style={styles.rowBody}>Applies to every book you open. PDFs keep their own layout.</Text>
+        <ReadingPanel />
+      </View>
+      {Platform.OS !== 'web' ? (
+        <View style={styles.card}>
+          <View style={styles.rowBetween}>
+            <View style={styles.rowText}>
+              <Text style={styles.rowTitle}>Gentle vibration</Text>
+              <Text style={styles.rowBody}>A light touch when you turn a page or finish a session.</Text>
+            </View>
+            <Switch
+              value={touch}
+              onValueChange={(on) => {
+                setTouch(on);
+                setTouchEnabled(on);
+              }}
+              trackColor={{ true: colors.accent, false: colors.cardAlt }}
+              thumbColor={colors.card}
+              accessibilityLabel="Gentle vibration"
+            />
           </View>
         </View>
-      </View>
+      ) : null}
 
       <Text style={styles.sectionLabel}>Daily goal</Text>
       <View style={styles.card}>
@@ -354,6 +346,25 @@ export default function SettingsScreen() {
         </Pressable>
       </View>
 
+      {voiceReady ? (
+        <>
+          <Text style={styles.sectionLabel}>Read aloud</Text>
+          <View style={styles.card}>
+            <Pressable
+              style={styles.actionButton}
+              onPress={() => deleteVoice().finally(() => setVoiceReady(isVoiceReady()))}
+              accessibilityRole="button"
+              accessibilityLabel="Delete the downloaded voice"
+            >
+              <Text style={styles.actionButtonText}>Delete the downloaded voice</Text>
+            </Pressable>
+            <Text style={styles.rowBody}>
+              Frees about 400 MB. You can download it again from Listen in any book.
+            </Text>
+          </View>
+        </>
+      ) : null}
+
       <Text style={styles.sectionLabel}>Help</Text>
       <View style={styles.card}>
         <Pressable
@@ -391,7 +402,6 @@ const makeStyles = (colors: Palette) =>
       marginBottom: 24,
       marginTop: 4,
     },
-    back: { color: colors.muted, fontSize: 15 },
     heading: { color: colors.text, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
     sectionLabel: {
       color: colors.muted,

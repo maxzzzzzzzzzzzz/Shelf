@@ -1,20 +1,22 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Alert,
-  Image,
+  FlatList,
   Modal,
   Pressable,
   ScrollView,
-  SectionList,
   StyleSheet,
-  Text,
-  TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Icon } from '@/components/Icon';
+import { Text, TextInput } from '@/components/Type';
+import { BookCover, coverColor, SERIF } from '@/components/BookCover';
+import { useBookFlight } from '@/components/BookFlight';
 import { DownloadRing } from '@/components/DownloadRing';
 import { OnboardingTour } from '@/components/OnboardingTour';
 import { CURATED_BOOKS } from '@/content/catalog';
@@ -31,36 +33,30 @@ import { storage } from '@/lib/storage';
 import { loadLockMode, type LockMode } from '@/lib/lock';
 import { shouldShowTour } from '@/lib/onboarding';
 import { minutesUntil } from '@/lib/session';
-import {
-  averageWpm,
-  currentBookProgress,
-  dailyAverageMinutes,
-  daysToFinish,
-  minutesToFinish,
-  todayTargetMinutes,
-} from '@/lib/speed';
+import { currentBookId, isFinished, timeLeft, type Rect } from '@/lib/shelfCore';
+import { averageWpm } from '@/lib/speed';
 import { todayMinutes } from '@/lib/stats';
 import { collectTags, filterBooksByTag, normalizeTag, toggleTag } from '@/lib/tags';
 import { useTheme } from '@/lib/theme';
 import type { ActiveSession, Book, Progress, SessionRecord } from '@/lib/types';
 import type { Palette } from '@/lib/theme';
 
+const GAP = 18;
 const DURATIONS = [15, 25, 45, 60] as const;
-const COVER_COLORS = ['#5b4636', '#3f5b52', '#5b3f4b', '#4b4f5b', '#6b5a2e', '#3f4b5b'];
 const CURATED_IDS = new Set(CURATED_BOOKS.map((book) => book.id));
 
-function coverColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return COVER_COLORS[hash % COVER_COLORS.length];
+type Node = ComponentRef<typeof View>;
+
+/** Where a cover is on screen, or null when it is out of sight. */
+function measure(node: Node | undefined): Promise<Rect | null> {
+  if (!node) return Promise.resolve(null);
+  return new Promise((resolve) =>
+    node.measureInWindow((x, y, width, height) => resolve({ x, y, width, height }))
+  );
 }
 
-function initials(title: string): string {
-  const words = title.trim().split(/\s+/).filter(Boolean);
-  const first = words[0]?.[0] ?? '?';
-  const second = words.length > 1 ? words[words.length - 1][0] : '';
-  return (first + second).toUpperCase();
-}
+const heroKey = (id: string) => `hero:${id}`;
+const shelfKey = (id: string) => `shelf:${id}`;
 
 export default function ShelfScreen() {
   const { colors, mode, toggle } = useTheme();
@@ -80,6 +76,7 @@ export default function ShelfScreen() {
   const [todayMin, setTodayMin] = useState(0);
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [wordCounts, setWordCounts] = useState<Record<string, number>>({});
+  const [focusBook, setFocusBook] = useState<Book | null>(null);
   const [customVisible, setCustomVisible] = useState(false);
   const [customText, setCustomText] = useState('35');
   const [renameTarget, setRenameTarget] = useState<Book | null>(null);
@@ -90,7 +87,12 @@ export default function ShelfScreen() {
   const [tagTarget, setTagTarget] = useState<Book | null>(null);
   const [tagDraft, setTagDraft] = useState<string[]>([]);
   const [tagText, setTagText] = useState('');
+  // Counts arrivals on this screen whose reading positions are loaded.
+  const [visit, setVisit] = useState(0);
   const autoResumed = useRef(false);
+  const coverNodes = useRef(new Map<string, Node>());
+  const { airborne, open: fly, waiting, land } = useBookFlight();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const appVersion = Constants.expoConfig?.version ?? '1.0.0';
@@ -123,6 +125,7 @@ export default function ShelfScreen() {
         if (!active) return;
         setBooks(allBooks);
         setProgress(allProgress);
+        setVisit((count) => count + 1);
 
         // Cover extraction can unzip a book and hit the network, so keep a
         // bounded number of books in flight instead of awaiting one by one.
@@ -202,12 +205,38 @@ export default function ShelfScreen() {
     return () => clearInterval(interval);
   }, [resumeSession]);
 
-  const openBook = (book: Book, minutes?: number) => {
-    if (minutes) {
-      router.push({ pathname: '/reader/[id]', params: { id: book.id, minutes: String(minutes) } });
-    } else {
-      router.push({ pathname: '/reader/[id]', params: { id: book.id } });
-    }
+  // A book on its way back from the reader is told where it stands now.
+  useEffect(() => {
+    const id = waiting();
+    if (!id) return;
+    const frame = requestAnimationFrame(async () => {
+      for (const key of [heroKey(id), shelfKey(id)]) {
+        const rect = await measure(coverNodes.current.get(key));
+        if (rect?.width && rect.y + rect.height > 120 && rect.y < screenHeight - 160) {
+          land({ key, rect });
+          return;
+        }
+      }
+      land(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [visit, waiting, land, screenHeight]);
+
+  const openBook = async (book: Book, key: string, minutes?: number) => {
+    const params = minutes ? { id: book.id, minutes: String(minutes) } : { id: book.id };
+    const rect = await measure(coverNodes.current.get(key));
+    fly(
+      {
+        id: book.id,
+        title: book.title,
+        author: book.author,
+        color: coverColor(book.id),
+        uri: covers[book.id],
+      },
+      key,
+      rect,
+      () => router.push({ pathname: '/reader/[id]', params })
+    );
   };
 
   // The reader re-derives the time left from the stored session, so the route
@@ -246,11 +275,24 @@ export default function ShelfScreen() {
     }
   };
 
-  const saveCustomDuration = () => {
-    const value = Math.floor(Number(customText));
-    if (!Number.isFinite(value) || value <= 0) return;
-    setDuration(Math.min(180, Math.max(1, value)));
+  const openFocus = (book: Book) => {
+    setMenuBook(null);
     setCustomVisible(false);
+    setFocusBook(book);
+  };
+
+  const startFocus = () => {
+    if (!focusBook) return;
+    let minutes = duration;
+    if (customVisible) {
+      const value = Math.floor(Number(customText));
+      if (!Number.isFinite(value) || value <= 0) return;
+      minutes = Math.min(180, Math.max(1, value));
+      setDuration(minutes);
+    }
+    const key = heroKey(focusBook.id);
+    setFocusBook(null);
+    openBook(focusBook, coverNodes.current.has(key) ? key : shelfKey(focusBook.id), minutes);
   };
 
   const openBookMenu = (book: Book) => setMenuBook(book);
@@ -330,105 +372,101 @@ export default function ShelfScreen() {
     setRenameTarget(null);
   };
 
-  const renderBook = (book: Book) => {
-    const percent = Math.round((progress[book.id]?.percent ?? 0) * 100);
-    const isAvailable = available[book.id] !== false;
-    const downloadState = downloads[book.id];
-    const isDownloading = downloadState !== undefined;
+  const place = useCallback((key: string, node: Node | null) => {
+    if (node) coverNodes.current.set(key, node);
+    else coverNodes.current.delete(key);
+  }, []);
 
-    return (
-      <View key={book.id} style={styles.bookCard}>
-        <View style={[styles.cover, { backgroundColor: coverColor(book.id) }]}>
-          {covers[book.id] ? (
-            <Image source={{ uri: covers[book.id] }} style={styles.coverImage} />
-          ) : (
-            <Text style={styles.coverInitials}>{initials(book.title)}</Text>
-          )}
-        </View>
-        <View style={styles.bookInfo}>
-          <Text style={styles.bookTitle} numberOfLines={2}>
-            {book.title}
-          </Text>
-          <Text style={styles.bookAuthor} numberOfLines={1}>
-            {book.author}
-          </Text>
-          {tagsByBook[book.id]?.length ? (
-            <View style={styles.bookTagRow}>
-              {tagsByBook[book.id].slice(0, 3).map((tag) => (
-                <Text key={tag} style={styles.bookTag}>
-                  {tag}
-                </Text>
-              ))}
-            </View>
-          ) : null}
-          {isAvailable ? (
-            <>
-              <View style={styles.progressRow}>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${percent}%` }]} />
-                </View>
-                <Text style={styles.progressLabel}>{percent}%</Text>
-              </View>
-              <View style={styles.bookActions}>
-                <Pressable
-                  style={styles.readButton}
-                  onPress={() => openBook(book)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${percent > 0 ? 'Resume' : 'Read'} ${book.title}`}
-                >
-                  <Text style={styles.readButtonText}>{percent > 0 ? 'Resume' : 'Read'}</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.focusButton}
-                  onPress={() => openBook(book, duration)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Start a ${duration} minute focus session with ${book.title}`}
-                >
-                  <Text style={styles.focusButtonText}>Focus {duration}m</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.menuButton}
-                  onPress={() => openBookMenu(book)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`More options for ${book.title}`}
-                >
-                  <Text style={styles.menuButtonText}>⋯</Text>
-                </Pressable>
-              </View>
-            </>
-          ) : (
-            <View style={styles.downloadRow}>
-              {isDownloading ? (
-                <>
-                  <DownloadRing
-                    progress={downloadState}
-                    strokeColor={colors.accent}
-                    trackColor={colors.cardAlt}
-                    textColor={colors.muted}
-                  />
-                  <Text style={styles.downloadLabel}>
-                    {downloadState === null
-                      ? 'Downloading…'
-                      : `Downloading ${Math.round(downloadState * 100)}%`}
-                  </Text>
-                </>
-              ) : (
-                <Pressable
-                  style={styles.downloadButton}
-                  onPress={() => startDownload(book)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Download ${book.title}`}
-                >
-                  <Text style={styles.downloadButtonText}>⬇  Download</Text>
-                </Pressable>
-              )}
-            </View>
-          )}
-        </View>
+  const pageWidth = Math.min(screenWidth, 960) - 40;
+  const columns = Math.max(3, Math.floor(pageWidth / 150));
+  const cellWidth = (pageWidth - GAP * (columns - 1)) / columns;
+
+  const renderRow = (row: Book[]) => (
+    <View style={styles.shelfRow}>
+      <View style={styles.cells}>
+        {row.map((book) => {
+          const here = available[book.id] !== false;
+          const percent = Math.round((progress[book.id]?.percent ?? 0) * 100);
+          const finished = isFinished(progress[book.id]);
+          const download = downloads[book.id];
+          const state = !here
+            ? ', not downloaded'
+            : finished
+              ? ', finished'
+              : percent > 0
+                ? `, ${percent}% read`
+                : '';
+          return (
+            <Pressable
+              key={book.id}
+              ref={(node) => place(shelfKey(book.id), node)}
+              onPress={() => {
+                if (here) openBook(book, shelfKey(book.id));
+                else if (download === undefined) startDownload(book);
+              }}
+              onLongPress={() => openBookMenu(book)}
+              accessibilityRole="button"
+              accessibilityLabel={`${here ? 'Read' : 'Download'} ${book.title} by ${book.author}${state}`}
+              accessibilityActions={[{ name: 'longpress', label: 'More options' }]}
+              onAccessibilityAction={() => openBookMenu(book)}
+              style={({ pressed }) => [
+                styles.lift,
+                pressed && styles.pressed,
+                airborne === shelfKey(book.id) && styles.away,
+              ]}
+            >
+              <BookCover
+                title={book.title}
+                author={book.author}
+                color={coverColor(book.id)}
+                uri={covers[book.id]}
+                width={cellWidth}
+                height={cellWidth * 1.5}
+                dimmed={!here}
+              >
+                {here && percent > 0 && !finished ? (
+                  <View style={styles.coverTrack}>
+                    <View style={[styles.coverFill, { width: `${percent}%` }]} />
+                  </View>
+                ) : null}
+                {!here ? (
+                  <View style={styles.coverBadge}>
+                    {download === undefined ? (
+                      <Icon name="download" color="#fff" size={18} />
+                    ) : (
+                      <DownloadRing
+                        progress={download}
+                        strokeColor="#e0a458"
+                        trackColor="rgba(255,255,255,0.2)"
+                        textColor="#fff"
+                      />
+                    )}
+                  </View>
+                ) : null}
+              </BookCover>
+            </Pressable>
+          );
+        })}
       </View>
-    );
-  };
+      <View style={styles.ledge} />
+      <View
+        style={styles.cells}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      >
+        {row.map((book) => (
+          <View key={book.id} style={{ width: cellWidth }}>
+            <Text style={styles.bookTitle} numberOfLines={1}>
+              {book.title}
+            </Text>
+            <Text style={styles.bookAuthor} numberOfLines={1}>
+              {book.author}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
 
   const tagList = collectTags(tagsByBook);
   // A tag can disappear while selected (its last book was untagged) - fall back to All.
@@ -444,39 +482,32 @@ export default function ShelfScreen() {
     tagsByBook,
     effectiveTag
   );
-  const starter = visibleBooks.filter((book) => CURATED_IDS.has(book.id));
-  const yours = visibleBooks.filter((book) => !CURATED_IDS.has(book.id));
-  const sections = [
-    ...(starter.length > 0 ? [{ title: 'Starter shelf', data: starter }] : []),
-    ...(yours.length > 0 ? [{ title: 'Your books', data: yours }] : []),
-  ];
+  const rows: Book[][] = [];
+  for (let i = 0; i < visibleBooks.length; i += columns) {
+    rows.push(visibleBooks.slice(i, i + columns));
+  }
 
-  // What the numbers say about the book in hand right now.
-  const wpm = averageWpm(sessions);
-  const current = currentBookProgress(progress);
-  const currentBook = current ? books.find((book) => book.id === current.bookId) : undefined;
-  const minutesNeeded =
-    current && wpm
-      ? minutesToFinish(1 - current.percent, wordCounts[current.bookId] ?? 0, wpm)
-      : null;
-  const dailyPace = Math.max(dailyAverageMinutes(sessions), goalMinutes);
-  const finishDays = minutesNeeded !== null ? daysToFinish(minutesNeeded, dailyPace) : null;
-  const todayTarget =
-    minutesNeeded !== null && finishDays !== null
-      ? todayTargetMinutes(minutesNeeded, finishDays, todayMin, goalMinutes)
-      : Math.max(0, goalMinutes - todayMin);
+  // The one book in hand; before the first one, a suggestion.
+  const readable = books.filter((book) => available[book.id] !== false);
+  const currentId = currentBookId(progress, readable.map((book) => book.id));
+  const hero = readable.find((book) =>
+    currentId ? book.id === currentId : !isFinished(progress[book.id])
+  );
+  const heroPlace = hero && currentId ? progress[hero.id] : undefined;
+  const filtering = Boolean(normalizedQuery || effectiveTag);
+  const wide = pageWidth >= 620;
+  const heroWidth = wide ? 200 : 164;
+  const customLength = customVisible || !(DURATIONS as readonly number[]).includes(duration);
+  const goalMet = todayMin >= goalMinutes;
 
   return (
     <View style={styles.container}>
-    <SectionList
+    <FlatList
       style={styles.container}
-      sections={sections}
-      keyExtractor={(book) => book.id}
-      renderItem={({ item }) => renderBook(item)}
-      renderSectionHeader={({ section }) => (
-        <Text style={styles.sectionLabel}>{section.title}</Text>
-      )}
-      stickySectionHeadersEnabled={false}
+      data={rows}
+      key={columns}
+      keyExtractor={(row) => row[0].id}
+      renderItem={({ item }) => renderRow(item)}
       ListEmptyComponent={
         normalizedQuery ? (
           <Text style={styles.searchEmpty}>No books match “{query.trim()}”.</Text>
@@ -489,28 +520,37 @@ export default function ShelfScreen() {
           <View style={styles.headerRow}>
             <View style={styles.headerText}>
               <Text style={styles.kicker}>SHELF</Text>
-              <Text style={styles.heading}>Read instead.</Text>
+              {goalMinutes > 0 ? (
+                <Pressable
+                  onPress={() => router.push('/settings')}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Daily goal: ${todayMin} of ${goalMinutes} minutes read today`}
+                >
+                  <Text style={styles.goalText}>
+                    {goalMet ? `${todayMin} min today, goal met` : `${todayMin} of ${goalMinutes} min today`}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
             <View style={styles.headerButtons}>
               <Pressable
                 style={styles.iconButton}
                 onPress={() => router.push('/settings')}
-                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Open settings"
               >
-                <Text style={styles.iconButtonText}>⚙</Text>
+                <Icon name="settings" color={colors.text} />
               </Pressable>
               <Pressable
                 style={styles.iconButton}
                 onPress={toggle}
-                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel={
                   mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
                 }
               >
-                <Text style={styles.iconButtonText}>{mode === 'dark' ? '☀' : '☾'}</Text>
+                <Icon name={mode === 'dark' ? 'sun' : 'moon'} color={colors.text} />
               </Pressable>
               <Pressable
                 style={styles.importButton}
@@ -522,15 +562,110 @@ export default function ShelfScreen() {
             </View>
           </View>
 
+          {resumeSession ? (
+            <Pressable
+              style={styles.resumeCard}
+              onPress={resumeActiveSession}
+              accessibilityRole="button"
+              accessibilityLabel={`Resume session, ${
+                resumeMinutes ? `${resumeMinutes} minutes left` : 'in progress'
+              }`}
+            >
+              <View style={styles.resumeTextWrap}>
+                <Text style={styles.resumeTitle}>Session in progress</Text>
+                <Text style={styles.resumeBody}>
+                  {resumeMinutes ? `${resumeMinutes} min left · ` : ''}tap to jump back in
+                </Text>
+              </View>
+              <Icon name="right" color={colors.accent} size={22} />
+            </Pressable>
+          ) : null}
+
+          {hero && !filtering ? (
+            <View style={[styles.hero, wide && styles.heroWide]}>
+              <Pressable
+                ref={(node) => place(heroKey(hero.id), node)}
+                onPress={() => openBook(hero, heroKey(hero.id))}
+                onLongPress={() => openBookMenu(hero)}
+                // The Continue button says the same to a screen reader.
+                accessible={false}
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+                style={({ pressed }) => [
+                  styles.lift,
+                  pressed && styles.pressed,
+                  airborne === heroKey(hero.id) && styles.away,
+                ]}
+              >
+                <BookCover
+                  title={hero.title}
+                  author={hero.author}
+                  color={coverColor(hero.id)}
+                  uri={covers[hero.id]}
+                  width={heroWidth}
+                  height={heroWidth * 1.5}
+                />
+              </Pressable>
+              <View style={[styles.heroInfo, wide && styles.heroInfoWide]}>
+                <Text style={styles.heroKicker}>{heroPlace ? 'Continue reading' : 'Begin with'}</Text>
+                <Text
+                  style={[styles.heroTitle, wide && styles.heroTextWide]}
+                  numberOfLines={3}
+                  accessibilityRole="header"
+                >
+                  {hero.title}
+                </Text>
+                <Text style={styles.heroAuthor} numberOfLines={1}>
+                  {hero.author}
+                </Text>
+                {heroPlace ? (
+                  <>
+                    <Text style={styles.heroLeft}>
+                      {timeLeft(heroPlace, wordCounts[hero.id] ?? 0, averageWpm(sessions))}
+                    </Text>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${heroPlace.percent * 100}%` }]} />
+                    </View>
+                  </>
+                ) : null}
+                <View style={styles.heroActions}>
+                  <Pressable
+                    style={styles.continueButton}
+                    onPress={() => openBook(hero, heroKey(hero.id))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${heroPlace ? 'Continue' : 'Start reading'} ${hero.title}`}
+                  >
+                    <Text style={styles.continueText}>
+                      {heroPlace ? 'Continue' : 'Start reading'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.focusButton}
+                    onPress={() => openFocus(hero)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Focus session with ${hero.title}`}
+                  >
+                    <Text style={styles.focusButtonText}>Focus</Text>
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          ) : null}
+
+          <View style={styles.shelfHead}>
+            <Text style={styles.shelfTitle} accessibilityRole="header">
+              Your shelf
+            </Text>
           <TextInput
             style={styles.searchInput}
             value={query}
             onChangeText={setQuery}
-            placeholder="Search your shelf"
+            placeholder="Search"
             placeholderTextColor={colors.muted}
             autoCorrect={false}
             accessibilityLabel="Search your shelf"
           />
+          </View>
 
           {tagList.length > 0 ? (
             <ScrollView
@@ -569,112 +704,61 @@ export default function ShelfScreen() {
             </ScrollView>
           ) : null}
 
-          {goalMinutes > 0 || finishDays !== null ? (
-            <Pressable
-              style={styles.goalCard}
-              onPress={() => router.push('/settings')}
-              accessibilityRole="button"
-              accessibilityLabel={
-                finishDays !== null && currentBook
-                  ? goalMinutes > 0
-                    ? `Daily goal: ${todayMin} of ${goalMinutes} minutes today. About ${finishDays} days to finish ${currentBook.title}. Read ${todayTarget} minutes today to stay on track.`
-                    : `About ${finishDays} days to finish ${currentBook.title}. Read ${todayTarget} minutes today to stay on track.`
-                  : `Daily goal: ${todayMin} of ${goalMinutes} minutes read today`
-              }
-            >
-              {goalMinutes > 0 ? (
-                <>
-                  <View style={styles.goalHeader}>
-                    <Text style={styles.goalTitle}>Today</Text>
-                    <Text style={styles.goalValue}>
-                      {todayMin} / {goalMinutes} min{todayMin >= goalMinutes ? '  ✓' : ''}
-                    </Text>
-                  </View>
-                  <View style={styles.goalTrack}>
-                    <View
-                      style={[
-                        styles.goalFill,
-                        {
-                          width: `${Math.min(
-                            100,
-                            Math.round((todayMin / goalMinutes) * 100)
-                          )}%`,
-                        },
-                      ]}
-                    />
-                  </View>
-                </>
-              ) : null}
-              {finishDays !== null && currentBook ? (
-                <Text style={styles.goalHint}>
-                  ~{finishDays} day{finishDays === 1 ? '' : 's'} to finish {currentBook.title}
-                  {todayTarget > 0
-                    ? ` · read ${todayTarget} min today to stay on track`
-                    : ' · on track'}
-                </Text>
-              ) : goalMinutes > 0 && todayMin < goalMinutes ? (
-                <Text style={styles.goalHint}>
-                  Read {goalMinutes - todayMin} min today to hit your goal.
-                </Text>
-              ) : goalMinutes > 0 ? (
-                <Text style={styles.goalHint}>Goal met for today. ✓</Text>
-              ) : null}
-            </Pressable>
-          ) : null}
+        </>
+      }
+      ListFooterComponent={<View style={{ height: insets.bottom + 48 }} />}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
+    />
 
-          {resumeSession ? (
-            <Pressable
-              style={styles.resumeCard}
-              onPress={resumeActiveSession}
-              accessibilityRole="button"
-              accessibilityLabel={`Resume session, ${
-                resumeMinutes ? `${resumeMinutes} minutes left` : 'in progress'
-              }`}
-            >
-              <View style={styles.resumeTextWrap}>
-                <Text style={styles.resumeTitle}>Session in progress</Text>
-                <Text style={styles.resumeBody}>
-                  {resumeMinutes ? `${resumeMinutes} min left · ` : ''}tap to jump back in
-                </Text>
-              </View>
-              <Text style={styles.resumeArrow}>›</Text>
-            </Pressable>
-          ) : null}
+    {tourVisible ? <OnboardingTour onDone={finishTour} /> : null}
 
-          <View style={styles.sessionCard}>
-            <View style={styles.sessionHeaderRow}>
-              <Text style={styles.sessionTitle}>Focus session</Text>
-              <Pressable
-                style={styles.lockChip}
-                onPress={() => router.push('/lock-settings')}
-                accessibilityRole="button"
-                accessibilityLabel="Open lock settings"
-              >
-                <Text style={styles.lockChipText}>
-                  {lockMode === null
-                    ? 'Lock ›'
-                    : lockMode.strict
-                      ? 'Strict lock ›'
-                      : `${lockMode.blocked.length} apps ›`}
-                </Text>
-              </Pressable>
-            </View>
-            <Text style={styles.sessionBody}>
-              Pick a length, then tap Focus on a book. Leaving the app pauses the session and counts
-              as a break.
-            </Text>
-            <View style={styles.durationRow}>
+    <Modal
+      visible={focusBook !== null}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setFocusBook(null)}
+    >
+      <View style={styles.modalBackdrop}>
+        <View style={styles.modalCard}>
+          <View style={styles.sessionHeaderRow}>
+            <Text style={styles.modalTitle}>Focus session</Text>
+            <Pressable
+              style={styles.lockChip}
+              onPress={() => {
+                setFocusBook(null);
+                router.push('/lock-settings');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Open lock settings"
+            >
+              <Text style={styles.lockChipText} numberOfLines={1}>
+                {lockMode === null
+                  ? 'Lock'
+                  : lockMode.strict
+                    ? 'Strict lock'
+                    : `${lockMode.blocked.length} apps`}
+              </Text>
+              <Icon name="right" color={colors.accent} size={14} />
+            </Pressable>
+          </View>
+          <Text style={styles.modalBody}>
+            {focusBook?.title}. Leaving the app pauses the session and counts as a break.
+          </Text>
+          <View style={styles.durationRow}>
               {DURATIONS.map((minutes) => (
                 <Pressable
                   key={minutes}
-                  onPress={() => setDuration(minutes)}
+                  onPress={() => {
+                    setDuration(minutes);
+                    setCustomVisible(false);
+                  }}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: duration === minutes }}
+                  accessibilityState={{ selected: !customVisible && duration === minutes }}
                   accessibilityLabel={`Focus for ${minutes} minutes`}
-                  style={[styles.durationChip, duration === minutes && styles.durationChipActive]}
+                  style={[styles.durationChip, !customVisible && duration === minutes && styles.durationChipActive]}
                 >
                   <Text
-                    style={[styles.durationText, duration === minutes && styles.durationTextActive]}
+                    style={[styles.durationText, !customVisible && duration === minutes && styles.durationTextActive]}
                   >
                     {minutes}m
                   </Text>
@@ -687,68 +771,48 @@ export default function ShelfScreen() {
                 }}
                 accessibilityRole="button"
                 accessibilityState={{
-                  selected: !(DURATIONS as readonly number[]).includes(duration),
+                  selected: customLength,
                 }}
                 accessibilityLabel="Custom focus length"
                 style={[
                   styles.durationChip,
-                  !(DURATIONS as readonly number[]).includes(duration) &&
+                  customLength &&
                     styles.durationChipActive,
                 ]}
               >
                 <Text
                   style={[
                     styles.durationText,
-                    !(DURATIONS as readonly number[]).includes(duration) &&
+                    customLength &&
                       styles.durationTextActive,
                   ]}
                 >
-                  {!(DURATIONS as readonly number[]).includes(duration) ? `${duration}m` : 'Custom'}
+                  {customLength && !customVisible ? `${duration}m` : 'Custom'}
                 </Text>
               </Pressable>
-            </View>
           </View>
-        </>
-      }
-      ListFooterComponent={<View style={{ height: insets.bottom + 48 }} />}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + 16 }]}
-    />
-
-    {tourVisible ? <OnboardingTour onDone={finishTour} /> : null}
-
-    <Modal
-      visible={customVisible}
-      transparent
-      animationType="fade"
-      onRequestClose={() => setCustomVisible(false)}
-    >
-      <View style={styles.modalBackdrop}>
-        <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>Session length</Text>
-          <Text style={styles.modalBody}>How many minutes do you want to focus for?</Text>
-          <TextInput
-            style={styles.modalInput}
-            value={customText}
-            onChangeText={setCustomText}
-            keyboardType="number-pad"
-            maxLength={3}
-            autoFocus
-            onSubmitEditing={saveCustomDuration}
-            placeholder="25"
-            placeholderTextColor={colors.muted}
-            accessibilityLabel="Session length in minutes"
-          />
-          <Pressable
-            style={styles.modalPrimary}
-            onPress={saveCustomDuration}
-            accessibilityRole="button"
-            accessibilityLabel="Use this session length"
-          >
-            <Text style={styles.modalPrimaryText}>Use it</Text>
+          {customVisible ? (
+            <TextInput
+              style={styles.modalInput}
+              value={customText}
+              onChangeText={setCustomText}
+              keyboardType="number-pad"
+              maxLength={3}
+              autoFocus
+              onSubmitEditing={startFocus}
+              placeholder="25"
+              placeholderTextColor={colors.muted}
+              accessibilityLabel="Session length in minutes"
+            />
+          ) : null}
+          <Pressable style={styles.modalPrimary} onPress={startFocus} accessibilityRole="button">
+            <Text style={styles.modalPrimaryText}>
+              {customVisible ? 'Start' : `Start ${duration} minutes`}
+            </Text>
           </Pressable>
           <Pressable
             style={styles.modalGhost}
-            onPress={() => setCustomVisible(false)}
+            onPress={() => setFocusBook(null)}
             accessibilityRole="button"
           >
             <Text style={styles.modalGhostText}>Cancel</Text>
@@ -807,14 +871,23 @@ export default function ShelfScreen() {
           <Text style={styles.modalTitle} numberOfLines={2}>
             {menuBook?.title ?? ''}
           </Text>
-          <Text style={styles.modalBody}>What do you want to do?</Text>
+          <Text style={styles.modalBody}>{menuBook?.author ?? ''}</Text>
+          {menuBook && available[menuBook.id] !== false ? (
+            <Pressable
+              style={styles.modalPrimary}
+              onPress={() => openFocus(menuBook)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.modalPrimaryText}>Focus session</Text>
+            </Pressable>
+          ) : null}
           <Pressable
-            style={styles.modalPrimary}
+            style={styles.menuAction}
             onPress={openTags}
             accessibilityRole="button"
             accessibilityLabel="Edit collections"
           >
-            <Text style={styles.modalPrimaryText}>Collections</Text>
+            <Text style={styles.menuActionText}>Collections</Text>
           </Pressable>
           {menuBook && !CURATED_IDS.has(menuBook.id) ? (
             <>
@@ -928,12 +1001,12 @@ export default function ShelfScreen() {
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    content: { paddingHorizontal: 20 },
+    content: { width: '100%', maxWidth: 960, alignSelf: 'center', paddingHorizontal: 20 },
     headerRow: {
       flexDirection: 'row',
-      alignItems: 'flex-end',
+      alignItems: 'center',
       justifyContent: 'space-between',
-      marginBottom: 20,
+      marginBottom: 24,
     },
     headerText: { flex: 1, paddingRight: 12 },
     headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
@@ -944,10 +1017,10 @@ const makeStyles = (colors: Palette) =>
       fontWeight: '700',
       marginBottom: 4,
     },
-    heading: { color: colors.text, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
+    goalText: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
     iconButton: {
-      width: 40,
-      height: 40,
+      width: 44,
+      height: 44,
       borderRadius: 12,
       backgroundColor: colors.card,
       borderWidth: 1,
@@ -955,11 +1028,11 @@ const makeStyles = (colors: Palette) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    iconButtonText: { fontSize: 16, color: colors.text },
     importButton: {
       backgroundColor: colors.accent,
       paddingHorizontal: 14,
-      paddingVertical: 10,
+      height: 44,
+      justifyContent: 'center',
       borderRadius: 12,
     },
     importButtonText: { color: colors.bg, fontWeight: '700', fontSize: 13 },
@@ -969,10 +1042,10 @@ const makeStyles = (colors: Palette) =>
       borderColor: colors.border,
       borderRadius: 12,
       paddingHorizontal: 14,
-      paddingVertical: 11,
+      paddingVertical: 8,
+      width: 140,
       color: colors.text,
       fontSize: 14,
-      marginBottom: 20,
     },
     searchEmpty: {
       color: colors.muted,
@@ -993,17 +1066,6 @@ const makeStyles = (colors: Palette) =>
     tagChipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
     tagChipText: { color: colors.muted, fontSize: 12, fontWeight: '600' },
     tagChipTextActive: { color: colors.bg },
-    bookTagRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 },
-    bookTag: {
-      color: colors.accent,
-      backgroundColor: colors.accentSoft,
-      borderRadius: 6,
-      paddingHorizontal: 7,
-      paddingVertical: 2,
-      fontSize: 10,
-      fontWeight: '600',
-      overflow: 'hidden',
-    },
     tagPickerRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
     tagInputRow: { flexDirection: 'row', gap: 8, marginBottom: 12 },
     tagInput: {
@@ -1033,40 +1095,6 @@ const makeStyles = (colors: Palette) =>
     menuActionText: { color: colors.text, fontSize: 14, fontWeight: '600' },
     dangerText: { color: colors.danger },
     rowHint: { color: colors.muted, fontSize: 12, lineHeight: 17, marginBottom: 12 },
-    goalCard: {
-      backgroundColor: colors.card,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 14,
-      marginBottom: 20,
-    },
-    goalHeader: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 8,
-    },
-    goalTitle: { color: colors.text, fontSize: 13, fontWeight: '700' },
-    goalValue: { color: colors.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
-    goalTrack: {
-      height: 6,
-      borderRadius: 3,
-      backgroundColor: colors.cardAlt,
-      overflow: 'hidden',
-    },
-    goalFill: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
-    goalHint: { color: colors.muted, fontSize: 11, lineHeight: 16, marginTop: 8 },
-    menuButton: {
-      width: 38,
-      height: 38,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: colors.border,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    menuButtonText: { color: colors.muted, fontSize: 16, lineHeight: 18 },
     modalBackdrop: {
       flex: 1,
       backgroundColor: 'rgba(20, 17, 13, 0.6)',
@@ -1104,30 +1132,23 @@ const makeStyles = (colors: Palette) =>
     modalPrimaryText: { color: colors.bg, fontWeight: '700', fontSize: 15 },
     modalGhost: { paddingVertical: 10, alignItems: 'center' },
     modalGhostText: { color: colors.muted, fontSize: 14 },
-    sessionCard: {
-      backgroundColor: colors.card,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 18,
-      marginBottom: 28,
-    },
     sessionHeaderRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       marginBottom: 6,
     },
-    sessionTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
     lockChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       backgroundColor: colors.accentSoft,
       borderRadius: 9,
       paddingHorizontal: 10,
       paddingVertical: 6,
     },
     lockChipText: { color: colors.accent, fontSize: 12, fontWeight: '700' },
-    sessionBody: { color: colors.muted, fontSize: 13, lineHeight: 19, marginBottom: 14 },
-    durationRow: { flexDirection: 'row', gap: 8 },
+    durationRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
     durationChip: {
       flex: 1,
       paddingVertical: 10,
@@ -1138,71 +1159,93 @@ const makeStyles = (colors: Palette) =>
     durationChipActive: { backgroundColor: colors.accent },
     durationText: { color: colors.muted, fontWeight: '600', fontSize: 14 },
     durationTextActive: { color: colors.bg },
-    sectionLabel: {
-      color: colors.muted,
-      fontSize: 12,
-      letterSpacing: 2,
-      fontWeight: '700',
-      marginBottom: 12,
-      marginTop: 4,
+    hero: { alignItems: 'center', marginBottom: 36 },
+    heroWide: { flexDirection: 'row', gap: 40, marginBottom: 44 },
+    heroInfo: { alignItems: 'center', alignSelf: 'stretch', marginTop: 22 },
+    heroInfoWide: { flex: 1, alignItems: 'flex-start', alignSelf: 'center', marginTop: 0 },
+    heroKicker: { color: colors.accent, fontSize: 12, fontWeight: '600', marginBottom: 8 },
+    heroTitle: {
+      color: colors.text,
+      fontFamily: SERIF,
+      fontSize: 28,
+      lineHeight: 40,
+      textAlign: 'center',
+      marginBottom: 6,
     },
-    bookCard: {
-      flexDirection: 'row',
-      backgroundColor: colors.card,
-      borderRadius: 16,
+    heroTextWide: { fontSize: 38, lineHeight: 54, textAlign: 'left' },
+    heroAuthor: { color: colors.muted, fontSize: 14, marginBottom: 16 },
+    heroLeft: { color: colors.text, fontSize: 13, marginBottom: 10 },
+    progressTrack: {
+      width: 220,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: colors.border,
+      overflow: 'hidden',
+      marginBottom: 22,
+    },
+    progressFill: { height: 3, borderRadius: 2, backgroundColor: colors.accent },
+    heroActions: { flexDirection: 'row', gap: 10 },
+    continueButton: {
+      minWidth: 160,
+      alignItems: 'center',
+      paddingHorizontal: 24,
+      paddingVertical: 14,
+      borderRadius: 14,
+      backgroundColor: colors.accent,
+    },
+    continueText: { color: colors.bg, fontSize: 15, fontWeight: '700' },
+    focusButton: {
+      paddingHorizontal: 22,
+      paddingVertical: 13,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 14,
-      marginBottom: 12,
     },
-    cover: {
-      width: 72,
-      height: 104,
-      borderRadius: 8,
+    focusButtonText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+    shelfHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: 20,
+    },
+    shelfTitle: { color: colors.text, fontFamily: SERIF, fontSize: 20 },
+    shelfRow: { marginBottom: 26 },
+    cells: { flexDirection: 'row', gap: GAP },
+    lift: {
+      borderRadius: 5,
+      boxShadow: '0 1px 2px rgba(20, 12, 4, 0.3), 0 8px 18px rgba(20, 12, 4, 0.22)',
+    },
+    pressed: { transform: [{ scale: 0.97 }] },
+    away: { opacity: 0 },
+    ledge: {
+      height: 6,
+      marginHorizontal: -10,
+      marginBottom: 10,
+      backgroundColor: colors.ledge,
+      boxShadow: '0 4px 8px -3px rgba(20, 12, 4, 0.35)',
+    },
+    bookTitle: { color: colors.text, fontSize: 12, fontWeight: '600' },
+    bookAuthor: { color: colors.muted, fontSize: 11, marginTop: 2 },
+    coverTrack: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 4,
+      backgroundColor: 'rgba(0,0,0,0.45)',
+    },
+    coverFill: { height: 4, backgroundColor: '#e0a458' },
+    coverBadge: {
+      position: 'absolute',
+      right: 6,
+      bottom: 6,
+      minWidth: 32,
+      minHeight: 32,
+      borderRadius: 20,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: 14,
-      overflow: 'hidden',
+      backgroundColor: 'rgba(20, 15, 8, 0.72)',
     },
-    coverImage: { width: '100%', height: '100%' },
-    coverInitials: { color: 'rgba(255,255,255,0.85)', fontSize: 20, fontWeight: '700' },
-    bookInfo: { flex: 1, justifyContent: 'center' },
-    bookTitle: { color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 2 },
-    bookAuthor: { color: colors.muted, fontSize: 13, marginBottom: 8 },
-    progressRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 },
-    progressTrack: {
-      flex: 1,
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: colors.cardAlt,
-      overflow: 'hidden',
-    },
-    progressFill: { height: 4, borderRadius: 2, backgroundColor: colors.accent },
-    progressLabel: { color: colors.muted, fontSize: 11, width: 34, textAlign: 'right' },
-    bookActions: { flexDirection: 'row', gap: 8 },
-    readButton: {
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: 8,
-      backgroundColor: colors.cardAlt,
-    },
-    readButtonText: { color: colors.text, fontWeight: '600', fontSize: 13 },
-    focusButton: {
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: 8,
-      backgroundColor: colors.accentSoft,
-    },
-    focusButtonText: { color: colors.accent, fontWeight: '700', fontSize: 13 },
-    downloadRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-    downloadLabel: { color: colors.muted, fontSize: 13 },
-    downloadButton: {
-      paddingHorizontal: 16,
-      paddingVertical: 9,
-      borderRadius: 8,
-      backgroundColor: colors.accentSoft,
-    },
-    downloadButtonText: { color: colors.accent, fontWeight: '700', fontSize: 13 },
     resumeCard: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1215,5 +1258,4 @@ const makeStyles = (colors: Palette) =>
     resumeTextWrap: { flex: 1 },
     resumeTitle: { color: colors.accent, fontWeight: '700', fontSize: 14, marginBottom: 1 },
     resumeBody: { color: colors.text, fontSize: 12 },
-    resumeArrow: { color: colors.accent, fontSize: 22 },
   });

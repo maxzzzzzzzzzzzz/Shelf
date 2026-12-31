@@ -8,12 +8,12 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BackLabel } from '@/components/Icon';
+import { Text, TextInput } from '@/components/Type';
 import { DownloadRing } from '@/components/DownloadRing';
 import {
   archiveCoverUrl,
@@ -386,7 +386,7 @@ export default function DiscoverScreen() {
           accessibilityRole="button"
           accessibilityLabel="Back"
         >
-          <Text style={styles.back}>‹ Back</Text>
+          <BackLabel />
         </Pressable>
         <Text style={styles.heading}>Find books</Text>
       </View>
@@ -441,7 +441,7 @@ export default function DiscoverScreen() {
       </View>
 
       <Pressable style={styles.browseButton} onPress={() => router.push('/browse')}>
-        <Text style={styles.browseButtonText}>📚 Browse catalogs in the app</Text>
+        <Text style={styles.browseButtonText}>Browse catalogs in the app</Text>
       </Pressable>
 
       <Pressable
@@ -494,7 +494,7 @@ export default function DiscoverScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Read the downloaded PDF of ${result.title}`}
                 >
-                  <Text style={styles.pdfButton}>📄 Read</Text>
+                  <Text style={styles.pdfButton}>Read</Text>
                 </Pressable>
               ) : pdfDownloading ? (
                 <DownloadRing
@@ -510,7 +510,7 @@ export default function DiscoverScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Download the PDF edition of ${result.title} and open it`}
                 >
-                  <Text style={styles.pdfButton}>📄 Get PDF</Text>
+                  <Text style={styles.pdfButton}>Get PDF</Text>
                 </Pressable>
               )
             ) : docsOnly && pdfResolved ? (
@@ -605,7 +605,7 @@ export default function DiscoverScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Read the downloaded PDF of ${result.title}`}
                 >
-                  <Text style={styles.pdfButton}>📄 Read</Text>
+                  <Text style={styles.pdfButton}>Read</Text>
                 </Pressable>
               ) : downloading ? (
                 <DownloadRing
@@ -621,7 +621,7 @@ export default function DiscoverScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Download the PDF of ${result.title} and open it`}
                 >
-                  <Text style={styles.pdfButton}>📄 Get PDF</Text>
+                  <Text style={styles.pdfButton}>Get PDF</Text>
                 </Pressable>
               )}
             </View>
@@ -662,7 +662,6 @@ const makeStyles = (colors: Palette) =>
     container: { flex: 1, backgroundColor: colors.bg },
     content: { paddingHorizontal: 20 },
     headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
-    back: { color: colors.muted, fontSize: 15, fontWeight: '600' },
     heading: { color: colors.text, fontSize: 24, fontWeight: '700', letterSpacing: -0.5 },
     searchRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
     searchInput: {

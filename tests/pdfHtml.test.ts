@@ -22,3 +22,9 @@ test('caps device pixel ratio and retained canvases', () => {
   assert.ok(html.includes('Math.min(window.devicePixelRatio || 1, 2)'));
   assert.ok(html.includes('MAX_RETAINED = 4'));
 });
+
+test('can be read aloud', () => {
+  const html = buildPdfHtml('engine', 'worker', 'AAAA');
+  assert.ok(html.includes('ShelfNarration.pdfSource'));
+  assert.ok(!html.includes('__NARRATION_JS__'));
+});

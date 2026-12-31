@@ -114,29 +114,6 @@ export function todayTargetMinutes(
   return Math.max(0, Math.max(share, goalMinutes) - todayMinutes);
 }
 
-/** The book most recently read but not finished - what predictions are for. */
-export function currentBookProgress(
-  progress: Record<string, { percent: number; updatedAt: number }>
-): { bookId: string; percent: number; updatedAt: number } | null {
-  const entries = Object.entries(progress)
-    .filter(([, entry]) => entry.percent > 0 && entry.percent < 0.99)
-    .sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-  const entry = entries[0];
-  return entry
-    ? { bookId: entry[0], percent: entry[1].percent, updatedAt: entry[1].updatedAt }
-    : null;
-}
-
-/** "95 min" / "2 h 5 min" - compact durations for stat cards. */
-export function formatMinutes(total: number): string {
-  const minutes = Math.max(0, Math.round(total));
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours === 0) return `${rest} min`;
-  if (rest === 0) return `${hours} h`;
-  return `${hours} h ${rest} min`;
-}
-
 /** Measured speeds of the most recent sessions, oldest first. */
 export function speedTrend(sessions: SessionRecord[], limit = 10): number[] {
   return sessions

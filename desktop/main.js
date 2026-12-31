@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const { exec } = require('child_process');
 const AdmZip = require('adm-zip');
+const { createVoice } = require('./narration/voice');
 
 // ---------------------------------------------------------------------------
 // Data helpers
@@ -164,7 +165,8 @@ async function exportBackup(localData = {}) {
       progress[key.replace('progress:', '')] = {
         location: entry.cfi ?? null,
         percent: Number(entry.percent) || 0,
-        updatedAt: Date.now(),
+        updatedAt: Number(entry.updatedAt) || Date.now(),
+        chapterWords: entry.chapterWords ?? null,
       };
     } catch {}
   }
@@ -275,7 +277,12 @@ async function importBackup() {
         progress: Object.fromEntries(
           Object.entries(payload.progress || {}).map(([bookId, entry]) => [
             `progress:${bookId}`,
-            JSON.stringify({ cfi: entry?.location ?? null, percent: entry?.percent ?? 0 }),
+            JSON.stringify({
+              cfi: entry?.location ?? null,
+              percent: entry?.percent ?? 0,
+              updatedAt: entry?.updatedAt,
+              chapterWords: entry?.chapterWords,
+            }),
           ])
         ),
         bookStates: Object.fromEntries(
@@ -861,6 +868,7 @@ function stopSession(notify, { record = true } = {}) {
   session = null;
   clearPersistedSession();
   if (notify) mainWindow?.webContents.send('session:done', entry);
+  return entry;
 }
 
 function checkReminder() {
@@ -957,7 +965,24 @@ app.whenReady().then(() => {
   ipcMain.handle('pdf:assets', () => ({
     engine: fs.readFileSync(path.join(__dirname, 'assets', 'pdf.min.js'), 'utf8'),
     worker: fs.readFileSync(path.join(__dirname, 'assets', 'pdf.worker.min.js'), 'utf8'),
-  }));  ipcMain.handle('book:import', () => importBook());
+    narration: fs.readFileSync(path.join(__dirname, 'renderer', 'narrationPage.js'), 'utf8'),
+  }));
+
+  // Read aloud: the voice runs in its own process so it can never stall the
+  // window or the focus lock.
+  const voice = createVoice({
+    directory: dataPath('voice'),
+    fetch: (url, options) => net.fetch(url, options),
+    onProgress: (ratio) => mainWindow?.webContents.send('voice:progress', ratio),
+  });
+  ipcMain.handle('voice:status', () => voice.status());
+  ipcMain.handle('voice:download', () => voice.download());
+  ipcMain.handle('voice:cancel', () => voice.cancel());
+  ipcMain.handle('voice:remove', () => voice.remove());
+  ipcMain.handle('voice:speak', (_event, request) => voice.speak(request));
+  ipcMain.handle('voice:release', () => voice.release());
+
+  ipcMain.handle('book:import', () => importBook());
   ipcMain.handle('book:rename', (_event, { id, title }) => renameShelfBook(id, title));
   ipcMain.handle('book:delete', (_event, id) => deleteShelfBook(id));
   ipcMain.handle('backup:export', (_event, localData) => exportBackup(localData));
@@ -1059,8 +1084,7 @@ app.whenReady().then(() => {
     if (passcodeHash && hashPasscode(passcode ?? '') !== passcodeHash) {
       return { ok: false, error: 'Wrong passcode' };
     }
-    stopSession(false);
-    return { ok: true };
+    return { ok: true, summary: stopSession(false) };
   });
   ipcMain.handle('session:status', () =>
     session

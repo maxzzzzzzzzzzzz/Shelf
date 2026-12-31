@@ -16,6 +16,8 @@
   > - Focus sessions from 15 to 60 minutes with a strict "hardcore" mode
   > - EPUB, PDF and TXT/Markdown reading with bookmarks, highlights and a
   >   vocabulary list
+  > - Read aloud: a natural AI voice, on your device, with each word
+  >   highlighted as it is spoken, a listening screen and a sleep timer
   > - Built-in dictionary - look words up without leaving the page
   > - Paper-flip page turns, table of contents, dark mode
   > - Find and download free public-domain classics from Project Gutenberg
@@ -54,4 +56,4 @@
 ## Permission declarations
 
 See `docs/PLAY-PERMISSIONS-JUSTIFICATION.md` for the texts to paste into the
-Accessibility and package-visibility declaration forms.
+Accessibility, package-visibility and foreground-service declaration forms.

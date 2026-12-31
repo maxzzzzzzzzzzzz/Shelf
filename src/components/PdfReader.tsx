@@ -1,24 +1,38 @@
 import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import WebView, { type WebViewMessageEvent } from 'react-native-webview';
 
+import { Text } from '@/components/Type';
+import { createRemoteSource, type Passage, type RemoteSource } from '@/lib/narration';
 import { buildPdfHtml } from '@/lib/pdfHtml';
+import { jsonForScript } from '@/lib/readerHtml';
+import type { FocusRoom } from '@/lib/shelfCore';
 import { useTheme, type Palette } from '@/lib/theme';
 import type { ReaderLocation } from '@/lib/types';
+import type { NarrationHost } from '@/lib/useNarration';
 
 type Props = {
   fileUri: string;
   initialPercent?: number | null;
   onLocation?: (location: ReaderLocation) => void;
   onWordCount?: (words: number) => void;
+  narration?: NarrationHost;
+  room?: FocusRoom;
 };
 
 // A neutral desk colour around the white PDF pages, in both themes.
 const PDF_BACKDROP = '#3a352d';
 
-export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: Props) {
+export function PdfReader({
+  fileUri,
+  initialPercent,
+  onLocation,
+  onWordCount,
+  narration,
+  room,
+}: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [html, setHtml] = useState<string | null>(null);
@@ -26,6 +40,7 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
   // A dead WebView renderer would take the whole app down if unhandled.
   const [crashed, setCrashed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const webviewRef = useRef<{ injectJavaScript: (javascript: string) => void } | null>(null);
   const onLocationRef = useRef(onLocation);
   const onWordCountRef = useRef(onWordCount);
   const initialPercentRef = useRef(initialPercent ?? 0);
@@ -37,6 +52,12 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
   useEffect(() => {
     onWordCountRef.current = onWordCount;
   }, [onWordCount]);
+
+  // During a focus session the page hides its own controls too.
+  const roomScript = `window.__setRoom && window.__setRoom(${JSON.stringify(room ?? null)}); true;`;
+  useEffect(() => {
+    webviewRef.current?.injectJavaScript(roomScript);
+  }, [roomScript]);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,17 +83,39 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
     };
   }, [fileUri]);
 
+  // The page finds and highlights text; the app does the talking.
+  const remoteRef = useRef<RemoteSource | null>(null);
+  useEffect(() => {
+    const remote = createRemoteSource((message) => {
+      webviewRef.current?.injectJavaScript(
+        `window.__narrate && window.__narrate(${jsonForScript(message)}); true;`
+      );
+    }, true);
+    remoteRef.current = remote;
+    return narration?.attach(remote.source);
+  }, [narration]);
+
+  const handleCrash = () => {
+    narration?.stop();
+    setCrashed(true);
+  };
+
   const handleMessage = (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data) as {
         type: string;
         percent?: number;
         words?: number;
+        requestId?: number;
+        passage?: Passage | null;
+        error?: string;
       };
       if (data.type === 'location' && typeof data.percent === 'number') {
         onLocationRef.current?.({ cfi: String(data.percent), percent: data.percent });
       } else if (data.type === 'wordcount' && typeof data.words === 'number') {
         onWordCountRef.current?.(data.words);
+      } else if (data.type === 'narration:passage') {
+        remoteRef.current?.receive(data);
       }
     } catch {
       // ignore malformed messages
@@ -118,12 +161,16 @@ export function PdfReader({ fileUri, initialPercent, onLocation, onWordCount }: 
     <View style={styles.container}>
       <WebView
         key={reloadKey}
+        ref={(instance) => {
+          webviewRef.current = instance;
+        }}
         originWhitelist={['*']}
         source={{ html }}
         style={styles.webview}
         onMessage={handleMessage}
-        onRenderProcessGone={() => setCrashed(true)}
-        onContentProcessDidTerminate={() => setCrashed(true)}
+        onLoadEnd={() => webviewRef.current?.injectJavaScript(roomScript)}
+        onRenderProcessGone={handleCrash}
+        onContentProcessDidTerminate={handleCrash}
         domStorageEnabled
         javaScriptEnabled
       />

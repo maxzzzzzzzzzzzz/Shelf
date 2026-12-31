@@ -47,3 +47,6 @@ yarn-error.*
 # local module build artifacts
 modules/**/android/.gradle/
 modules/**/android/build/
+
+# built apps (published as GitHub releases)
+/apk
