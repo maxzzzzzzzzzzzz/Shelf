@@ -27,6 +27,7 @@ var ShelfReading = (function () {
     var look = options.look;
     var faces = fontCss(options.fonts);
     var settling = false; // the next place is the same page, laid out anew
+    var opening = false; // placing the book, which takes two tries
     // Where the reader really turned to. Laying out from here every time keeps
     // the page from creeping back with each change.
     var anchor = null;
@@ -101,7 +102,10 @@ var ShelfReading = (function () {
        * have loaded; they then move the text, often by a page. So look again.
        */
       open: function (place) {
-        return rendition.display(place).then(function () {
+        opening = true;
+        // Places are reported a moment after the page shows.
+        var opened = function () { setTimeout(function () { opening = false; }, 250); };
+        var placed = rendition.display(place).then(function () {
           var contents = rendition.getContents()[0];
           return contents && lettersReady(contents.document);
         }).then(function () {
@@ -110,6 +114,8 @@ var ShelfReading = (function () {
           settling = true;
           return rendition.display(steady(place));
         });
+        placed.then(opened, opened);
+        return placed;
       },
       /** Shows the book in another look, on the same page. */
       apply: function (next) {
@@ -125,7 +131,7 @@ var ShelfReading = (function () {
       },
       /** True once after the page was laid out anew: nobody turned it. */
       settled: function () {
-        var was = settling;
+        var was = settling || opening;
         settling = false;
         return was;
       }
