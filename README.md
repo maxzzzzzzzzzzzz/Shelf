@@ -8,19 +8,20 @@ and as a **Windows desktop app** (Electron). Both share the same idea: pick a
 book, start a focus session, and the app keeps you there while it counts the
 times you left.
 
-## Screenshots (desktop)
+[![Watch the Shelf film](docs/screenshots/hero.jpg)](https://github.com/maxzzzzzzzzzzzz/Shelf/releases/download/v0.5.0/Shelf-film.mp4)
 
-| Light mode | Dark mode |
-| --- | --- |
-| ![Shelf desktop in light mode](docs/screenshots/light-mode.png) | ![Shelf desktop in dark mode](docs/screenshots/dark-mode.png) |
+**[Watch the film](https://github.com/maxzzzzzzzzzzzz/Shelf/releases/download/v0.5.0/Shelf-film.mp4)** (54 seconds, with sound) ·
+**[Download for Windows and Android](https://github.com/maxzzzzzzzzzzzz/Shelf/releases/latest)**
 
-| Find books | Stats |
-| --- | --- |
-| ![Find books screen (desktop)](docs/screenshots/find-books.png) | ![Stats screen (desktop)](docs/screenshots/stats.png) |
+![The home screen: the current book on top, a shelf of covers below](docs/screenshots/home.jpg)
 
-| Listening screen |
-| --- |
-| ![Listening screen (desktop)](docs/screenshots/listening.png) |
+![The listening screen on a computer and a phone](docs/screenshots/listening.jpg)
+
+![Text and page settings, with sepia and night pages](docs/screenshots/reading.jpg)
+
+![A focus session: one breath at the start, a quiet summary at the end](docs/screenshots/focus.jpg)
+
+![Reading stats, shown with sample data](docs/screenshots/stats.jpg)
 
 ## What it does
 

@@ -42,13 +42,13 @@ why not.**
 | Collections / tags + filter | ✅ | ✅ |
 | Rename / delete imported books | ✅ | ✅ |
 | EPUB reader | ✅ | ✅ |
-| Page-turn animation (off with reduced motion) | ⚠️ built, checked in a browser only | ✅ |
+| Page-turn animation (off with reduced motion) | ✅ | ✅ |
 | Chapters start on a new page | ⚠️ built, checked in a browser only | ✅ |
 | PDF and TXT readers | ✅ | ✅ |
-| Read aloud with word highlighting | ⚠️ built, not yet run on a phone; no web | ✅ |
-| Listening screen: moving text, sleep timer, voice previews | ⚠️ built, checked in a browser with a stand-in voice; no chapter name | ✅ |
-| Lock screen / media keys | ⚠️ play and pause only, not yet run on a phone | ✅ play, pause, previous and next sentence |
-| Reading aloud with the screen off | ⚠️ built, not yet run on a phone; an EPUB may wait at the end of a chapter | ✅ (minimised window) |
+| Read aloud with word highlighting | ✅ (tested on an Android emulator; no web) | ✅ |
+| Listening screen: moving text, sleep timer, voice previews | ⚠️ no chapter name; tested on an Android emulator | ✅ |
+| Lock screen / media keys | ⚠️ play and pause only | ✅ play, pause, previous and next sentence |
+| Reading aloud with the screen off | ⚠️ not yet tried on a physical phone; an EPUB may wait at the end of a chapter | ✅ (minimised window) |
 | Text size, typeface, spacing, margins, paper | ✅ (only the size is in backups) | ✅ (not in backups) |
 | Vibration on page turns and finished sessions | ✅ | ➖ (no motor) |
 | In-book search | ✅ EPUB, PDF, TXT | ✅ EPUB, PDF, TXT |
